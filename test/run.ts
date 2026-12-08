@@ -504,6 +504,29 @@ await caso('feed: imagem vertical não passa na aprovação como post', async ()
   assert.ok(editor.includes('id="formato-escolha"'));
 });
 
+await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () => {
+  const recebidos: any[] = [];
+  const waha = createServer(async (req, res) => {
+    let corpo = ''; for await (const c of req) corpo += c;
+    recebidos.push({ url: req.url, chave: req.headers['x-api-key'], corpo: JSON.parse(corpo) });
+    res.writeHead(201, { 'Content-Type': 'application/json' }); res.end('{"id":"x"}');
+  });
+  await new Promise<void>((r) => waha.listen(0, '127.0.0.1', () => r()));
+  const porta = (waha.address() as any).port;
+  const { Avisos } = await import('../src/whatsapp.ts');
+  const avisos = new Avisos(banco, { url: `http://127.0.0.1:${porta}`, apiKey: 'chave-waha', sessao: 'deliveryzim', para: '5585999990000' });
+  const m2 = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
+  const r = await m2.processar({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'avisar_whatsapp', arguments: { texto: 'Relatório da semana', chatId: '5511000000000@c.us' } } }, 'hermes');
+  assert.equal((r as any).result.isError, undefined);
+  assert.equal(recebidos.length, 1);
+  assert.equal(recebidos[0].url, '/api/sendText');
+  assert.equal(recebidos[0].chave, 'chave-waha');
+  assert.deepEqual(recebidos[0].corpo, { session: 'deliveryzim', chatId: '5585999990000@c.us', text: 'Relatório da semana' }, 'destino fixo, ignora chatId pedido');
+  const sem = new Avisos(banco, { url: null, apiKey: null, sessao: 'x', para: null });
+  assert.equal((await sem.enviar('oi', 'teste')).ok, false);
+  waha.close();
+});
+
 servidor.close();
 googleSrv.close();
 meta.close();

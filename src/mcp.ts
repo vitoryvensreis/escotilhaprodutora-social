@@ -1,6 +1,7 @@
 // Servidor MCP (Streamable HTTP, respostas em JSON) para o Claude e o Hermes.
 // Nenhuma ferramenta aprova ou publica: tudo que a IA cria espera a aprovação no painel.
 import { resumoMetricas } from './analise.ts';
+import type { Avisos } from './whatsapp.ts';
 import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
@@ -24,9 +25,11 @@ export class ServidorMcp {
   banco: Banco;
   fuso: string;
   drive: Drive | null;
+  avisos: Avisos | null;
   ferramentas: Ferramenta[];
 
-  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null) {
+  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null) {
+    this.avisos = avisos;
     this.servico = servico;
     this.midias = midias;
     this.banco = banco;
@@ -233,6 +236,17 @@ export class ServidorMcp {
         },
       },
       {
+        name: 'avisar_whatsapp',
+        description: 'Manda uma mensagem de texto para o WhatsApp do Vitor (dono). Só vai para ele: não aceita outro número. Use para o relatório semanal, aviso de pauta pronta e alertas. Até 4.000 caracteres; limite de 30 por dia.',
+        inputSchema: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] },
+        executar: async (a, origem) => {
+          if (!this.avisos) throw new Error('Avisos por WhatsApp não estão disponíveis neste servidor.');
+          const r = await this.avisos.enviar(String(a.texto ?? ''), origem);
+          if (!r.ok) throw new Error(r.erro);
+          return { enviado: true };
+        },
+      },
+      {
         name: 'status_servico',
         description: 'Situação do serviço: token da Meta e contagem de posts por status.',
         inputSchema: { type: 'object', properties: {} },
@@ -242,6 +256,7 @@ export class ServidorMcp {
             token_status: this.banco.getConfig('token_status') ?? 'ainda não conferido',
             token_conferido_em: this.banco.getConfig('token_conferido_em'),
             token_erro: this.banco.getConfig('token_erro'),
+            whatsapp_configurado: Boolean(this.avisos?.configurado),
             posts: contagem,
           };
         },

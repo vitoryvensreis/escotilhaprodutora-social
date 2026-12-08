@@ -168,6 +168,10 @@ O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias d
 
 `public/fonts/`: DM Sans (licença OFL, arquivo junto) e Novecento UltraBold, a mesma fonte da home. A licença da Novecento é a mesma pendência registrada no plano da home: confirmar o uso na web.
 
+## Avisos no WhatsApp
+
+Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o serviço avisa no WhatsApp do dono quando um post falha ou o token da Meta para de funcionar. A ferramenta MCP `avisar_whatsapp` manda mensagens só para esse número (limite de 30 por dia); o Hermes usa para o relatório e a pauta.
+
 ## Hermes (agente na mesma VPS)
 
 As skills ficam em `hermes/skills/` (marca, pauta semanal e relatório semanal). Para instalar ou atualizar no usuário `hermes`:

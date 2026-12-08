@@ -9,16 +9,20 @@ import { Servico } from './servico.ts';
 import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
 import { Drive, arquivarPublicados } from './drive.ts';
+import { Avisos } from './whatsapp.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
+const avisos = new Avisos(banco, { url: config.wahaUrl, apiKey: config.wahaApiKey, sessao: config.wahaSessao, para: config.avisoWhatsapp });
+const avisar = (texto: string) => { avisos.enviar(texto, 'sistema').catch(() => {}); };
 const midias = new Midias(config.dataDir, banco, config.baseUrl);
 const graph = new Graph(config.graphUrl, config.igToken);
-const publicador = new Publicador(banco, midias, graph, { igUserId: config.igUserId, tentativasMax: config.tentativasMax });
+const publicador = new Publicador(banco, midias, graph, { igUserId: config.igUserId, tentativasMax: config.tentativasMax, avisar });
 const rotinas = new Rotinas(banco, graph, config.igUserId, config.dataDir, config.fuso);
+rotinas.avisar = avisar;
 const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
 const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: config.googleClientSecret, baseUrl: config.baseUrl, segredo: config.segredoSessao });
-const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive);
+const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 
 // 4h: guarda no Drive o que foi publicado há mais de um dia e libera espaço na VPS.

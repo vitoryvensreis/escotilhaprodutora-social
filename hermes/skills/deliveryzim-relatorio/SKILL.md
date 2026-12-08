@@ -10,7 +10,7 @@ metadata:
 ---
 # Relatório semanal do @deliveryzim
 
-Carregue antes a skill `deliveryzim-marca`. Ferramentas do painel (servidor MCP "Escotilha Social"): `resumo_metricas`, `metricas_posts`, `listar_posts`.
+Carregue antes a skill `deliveryzim-marca`. Ferramentas do painel (servidor MCP "Escotilha Social"): `resumo_metricas`, `metricas_posts`, `listar_posts`, `avisar_whatsapp`.
 
 ## Passo a passo
 1. `resumo_metricas` com `dias: 7` e depois com `dias: 30`.
@@ -23,6 +23,9 @@ Carregue antes a skill `deliveryzim-marca`. Ferramentas do painel (servidor MCP 
 - Use só os números que vieram das ferramentas. Nunca estime nem invente.
 - Números abaixo de 100 seguidores não trazem público nem horários: diga isso uma vez, sem repetir toda semana.
 - Não aprove, não publique e não altere posts.
+
+## Envio
+No fim, mande a mensagem com a ferramenta `avisar_whatsapp` do painel (vai direto para o WhatsApp do Vitor). Se ela falhar, deixe o texto na resposta.
 
 ## Formato da mensagem (WhatsApp, até 15 linhas)
 - Título: "Instagram @deliveryzim — semana DD a DD/MM"

@@ -32,7 +32,8 @@ Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel vêm do ser
    - `compartilhar_story: true` nos carrosséis principais.
 7. Para cada tema **sem mídia**: não crie post. Escreva um briefing de arte (título de cada slide, texto curto, qual tela real do sistema mostrar) para o Vitor ou o Claude produzirem.
 
-## Relatório final (curto, para o WhatsApp)
+## Relatório final (curto)
+Envie com a ferramenta `avisar_whatsapp` do painel (vai direto para o WhatsApp do Vitor). Se ela falhar, deixe o texto na resposta.
 - "Pauta da semana DD a DD/MM pronta: X posts aguardando aprovação." com dia, horário, formato e tema de cada um.
 - Briefings de arte que faltam (um por linha, com o título da capa).
 - 1 frase sobre o que as métricas indicaram.

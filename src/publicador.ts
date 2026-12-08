@@ -10,6 +10,7 @@ export type OpcoesPublicador = {
   esperaStatusMs?: number;      // intervalo entre consultas do status do contêiner
   limiteImagemMs?: number;
   limiteVideoMs?: number;
+  avisar?: (texto: string) => void;
 };
 
 export class Publicador {
@@ -24,7 +25,7 @@ export class Publicador {
     this.banco = banco;
     this.midias = midias;
     this.graph = graph;
-    this.op = { esperaStatusMs: 3000, limiteImagemMs: 120_000, limiteVideoMs: 600_000, ...op };
+    this.op = { esperaStatusMs: 3000, limiteImagemMs: 120_000, limiteVideoMs: 600_000, avisar: () => {}, ...op };
   }
 
   // Posts que ficaram em "publicando" porque o processo caiu no meio.
@@ -100,6 +101,7 @@ export class Publicador {
       if (definitivo || tentativas >= this.op.tentativasMax) {
         this.banco.atualizarPost(post.id, { status: 'erro', erro: msg, tentativas, ig_container_id: null });
         this.banco.log('sistema', 'erro_publicacao', post.id, { msg, tentativas });
+        this.op.avisar(`Social @deliveryzim: o post #${post.id} não foi publicado.\nMotivo: ${msg.slice(0, 300)}\nVeja no painel: /posts/${post.id}`);
       } else {
         this.banco.atualizarPost(post.id, { status: 'aprovado', erro: msg, tentativas, ig_container_id: null });
         this.proximaTentativa.set(post.id, Date.now() + tentativas * 5 * 60_000);

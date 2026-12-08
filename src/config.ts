@@ -23,6 +23,10 @@ export type Config = {
   tentativasMax: number;
   googleClientId: string | null;
   googleClientSecret: string | null;
+  wahaUrl: string | null;
+  wahaApiKey: string | null;
+  wahaSessao: string;
+  avisoWhatsapp: string | null;
 };
 
 export function carregarConfig(): Config {
@@ -45,5 +49,9 @@ export function carregarConfig(): Config {
     tentativasMax: Number(process.env.TENTATIVAS_MAX || 3),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || null,
+    wahaUrl: process.env.WAHA_URL || null,
+    wahaApiKey: process.env.WAHA_API_KEY || null,
+    wahaSessao: process.env.WAHA_SESSAO || 'default',
+    avisoWhatsapp: (process.env.AVISO_WHATSAPP || '').replace(/\D/g, '') || null,
   };
 }

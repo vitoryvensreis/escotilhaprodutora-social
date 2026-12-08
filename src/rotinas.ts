@@ -31,6 +31,8 @@ export class Rotinas {
     this.fuso = fuso;
   }
 
+  avisar: (texto: string) => void = () => {};
+
   hojeLocal(): string {
     const p = partesNoFuso(new Date(), this.fuso);
     return `${p.ano}-${p.mes}-${p.dia}`;
@@ -45,6 +47,9 @@ export class Rotinas {
       return { ok: true, mensagem: `Token válido para @${r.username}` };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if (this.banco.getConfig('token_status') !== 'erro') {
+        this.avisar(`Social @deliveryzim: o token da Meta parou de funcionar e os posts não vão sair até trocar.\nMotivo: ${msg.slice(0, 300)}\nTroque em Configurações no painel.`);
+      }
       this.banco.setConfig('token_status', 'erro');
       this.banco.setConfig('token_conferido_em', agoraIso());
       this.banco.setConfig('token_erro', msg);
