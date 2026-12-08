@@ -10,7 +10,7 @@ metadata:
 ---
 # Relatório semanal do @deliveryzim
 
-Carregue antes a skill `deliveryzim-marca`. Ferramentas do painel: `mcp_social_resumo_metricas`, `mcp_social_metricas_posts`, `mcp_social_listar_posts`.
+Carregue antes a skill `deliveryzim-marca`. Ferramentas do painel (servidor MCP "Escotilha Social"): `resumo_metricas`, `metricas_posts`, `listar_posts`.
 
 ## Passo a passo
 1. `resumo_metricas` com `dias: 7` e depois com `dias: 30`.

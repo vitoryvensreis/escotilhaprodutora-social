@@ -10,7 +10,7 @@ metadata:
 ---
 # Pauta semanal do @deliveryzim
 
-Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel começam com `mcp_social_`.
+Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel vêm do servidor MCP "Escotilha Social" (o nome de cada uma termina com o nome da ferramenta, ex.: `..._listar_posts`).
 
 ## Regras fixas
 - Você **não aprova nem publica**. Tudo o que criar fica "aguardando aprovação"; quem aprova é o Vitor, no painel (https://social.escotilhaprodutora.com).
