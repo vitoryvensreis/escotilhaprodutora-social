@@ -7,7 +7,7 @@ import { partesNoFuso, deInputLocal } from './util.ts';
 export class ErroRegra extends Error {}
 
 const EDITAVEIS: StatusPost[] = ['rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'];
-const TIPOS: TipoPost[] = ['imagem', 'carrossel', 'reels'];
+const TIPOS: TipoPost[] = ['imagem', 'carrossel', 'reels', 'story'];
 
 export type MidiaVisivel = Midia & { url: string; url_miniatura: string | null };
 export type PostCompleto = Post & { midias: MidiaVisivel[]; capa: MidiaVisivel | null };
@@ -20,11 +20,17 @@ export type DadosPost = {
   observacao?: string | null;
   capa_midia_id?: number | null;
   thumb_offset_ms?: number | null;
+  formato?: 'feed' | 'story' | null;     // 1 mídia: feed (post/reels) ou stories
+  compartilhar_story?: boolean;           // depois de publicar no feed, repete nos stories
 };
 
-// 1 vídeo = reels, 1 imagem = post, 2 ou mais = carrossel.
-export function tipoAutomatico(midias: Pick<Midia, 'tipo'>[]): TipoPost | null {
-  if (midias.length === 0) return null;
+// 1 vídeo = reels, 1 imagem = post, 2 ou mais = carrossel. Com formato "story", 1 mídia vira stories.
+export function tipoAutomatico(midias: Pick<Midia, 'tipo'>[], formato?: 'feed' | 'story' | null): TipoPost | null {
+  if (midias.length === 0) return formato === 'story' ? 'story' : null;
+  if (formato === 'story') {
+    if (midias.length > 1) throw new ErroRegra('Stories leva 1 imagem ou 1 vídeo. Com 2 ou mais mídias, vira carrossel.');
+    return 'story';
+  }
   if (midias.length === 1) return midias[0].tipo === 'video' ? 'reels' : 'imagem';
   return 'carrossel';
 }
@@ -80,12 +86,14 @@ export class Servico {
     if (iso && new Date(iso).getTime() < Date.now() - 60_000) throw new ErroRegra('A data e hora do post já passou.');
   }
 
-  private resolverTipo(pedido: string | null | undefined, midias: Midia[], atual?: TipoPost): TipoPost {
+  private resolverTipo(pedido: string | null | undefined, midias: Midia[], formato?: 'feed' | 'story' | null, atual?: TipoPost): TipoPost {
     if (pedido && pedido !== 'auto') {
-      if (!TIPOS.includes(pedido as TipoPost)) throw new ErroRegra('Tipo deve ser imagem, carrossel ou reels.');
+      if (!TIPOS.includes(pedido as TipoPost)) throw new ErroRegra('Tipo deve ser imagem, carrossel, reels ou story.');
+      if (pedido === 'story' && midias.length > 1) throw new ErroRegra('Stories leva 1 imagem ou 1 vídeo.');
       return pedido as TipoPost;
     }
-    return tipoAutomatico(midias) ?? atual ?? 'imagem';
+    if (!formato && atual === 'story' && midias.length <= 1) formato = 'story';
+    return tipoAutomatico(midias, formato) ?? atual ?? 'imagem';
   }
 
   criar(dados: DadosPost, origem: Origem): PostCompleto {
@@ -93,7 +101,7 @@ export class Servico {
     const midias = this.conferirMidias(ids, null);
     this.conferirData(dados.agendado_para);
     this.conferirCapa(dados.capa_midia_id);
-    const tipo = this.resolverTipo(dados.tipo, midias);
+    const tipo = this.resolverTipo(dados.tipo, midias, dados.formato);
     // Quem vem do painel cria rascunho; IA sempre manda para aprovação.
     const status: StatusPost = origem === 'painel' ? 'rascunho' : 'aguardando_aprovacao';
     const id = this.banco.transacao(() => {
@@ -102,7 +110,11 @@ export class Servico {
         status, criado_por: origem, observacao: dados.observacao ?? null,
       });
       this.banco.definirMidiasDoPost(novo, ids);
-      this.banco.atualizarPost(novo, { capa_midia_id: dados.capa_midia_id ?? null, thumb_offset_ms: dados.thumb_offset_ms ?? null });
+      this.banco.atualizarPost(novo, {
+        capa_midia_id: tipo === 'reels' ? dados.capa_midia_id ?? null : null,
+        thumb_offset_ms: tipo === 'reels' ? dados.thumb_offset_ms ?? null : null,
+        compartilhar_story: tipo !== 'story' && dados.compartilhar_story ? 1 : 0,
+      });
       return novo;
     });
     this.banco.log(origem, 'criar', id);
@@ -117,7 +129,10 @@ export class Servico {
     if (dados.agendado_para !== undefined) this.conferirData(dados.agendado_para);
     if (dados.capa_midia_id !== undefined) this.conferirCapa(dados.capa_midia_id);
     const campos: Partial<Post> = {};
-    if (dados.tipo !== undefined || dados.midia_ids) campos.tipo = this.resolverTipo(dados.tipo, midias, p.tipo);
+    if (dados.tipo !== undefined || dados.midia_ids || dados.formato) campos.tipo = this.resolverTipo(dados.tipo, midias, dados.formato, p.tipo);
+    const tipoFinal = campos.tipo ?? p.tipo;
+    if (dados.compartilhar_story !== undefined) campos.compartilhar_story = dados.compartilhar_story ? 1 : 0;
+    if (tipoFinal === 'story') campos.compartilhar_story = 0;
     if (dados.legenda !== undefined) campos.legenda = dados.legenda;
     if (dados.agendado_para !== undefined) campos.agendado_para = dados.agendado_para;
     if (dados.observacao !== undefined) campos.observacao = dados.observacao;

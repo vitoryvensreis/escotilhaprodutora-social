@@ -1,5 +1,6 @@
 // Servidor MCP (Streamable HTTP, respostas em JSON) para o Claude e o Hermes.
 // Nenhuma ferramenta aprova ou publica: tudo que a IA cria espera a aprovação no painel.
+import { resumoMetricas } from './analise.ts';
 import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
@@ -56,6 +57,9 @@ export class ServidorMcp {
       midias: (p.midias ?? []).map((m: any) => ({ id: m.id, tipo: m.tipo, url: m.local_removido ? m.drive_link : m.url, largura: m.largura, altura: m.altura })),
       capa: p.capa ? { id: p.capa.id, url: p.capa.local_removido ? p.capa.drive_link : p.capa.url } : null,
       capa_quadro_ms: p.thumb_offset_ms,
+      compartilhar_story: Boolean(p.compartilhar_story),
+      story_post_id: p.story_post_id ?? null,
+      origem_post_id: p.origem_post_id ?? null,
     };
   }
 
@@ -111,11 +115,13 @@ export class ServidorMcp {
       },
       {
         name: 'criar_post',
-        description: 'Cria um post na fila. Ele entra como "aguardando_aprovacao" e só é publicado depois que o Vitor aprovar no painel. O tipo é detectado pelas mídias (1 vídeo = reels, 1 imagem = post, 2+ = carrossel).',
+        description: 'Cria um post na fila. Ele entra como "aguardando_aprovacao" e só é publicado depois que o Vitor aprovar no painel. O tipo é detectado pelas mídias (1 vídeo = reels, 1 imagem = post, 2+ = carrossel). Para stories, use formato "story" com 1 imagem ou 1 vídeo (sem legenda: stories não têm). Em posts do feed, compartilhar_story repete o post nos stories logo depois de publicar.',
         inputSchema: {
           type: 'object',
           properties: {
-            tipo: { type: 'string', enum: ['auto', 'imagem', 'carrossel', 'reels'], description: 'Opcional; padrão auto.' },
+            tipo: { type: 'string', enum: ['auto', 'imagem', 'carrossel', 'reels', 'story'], description: 'Opcional; padrão auto.' },
+            formato: { type: 'string', enum: ['feed', 'story'], description: 'Com 1 mídia: feed (post ou reels, padrão) ou story.' },
+            compartilhar_story: { type: 'boolean', description: 'Posts do feed: também mostrar nos stories depois de publicar.' },
             legenda: { type: 'string', description: 'Legenda completa com hashtags (máx. 2.200 caracteres, 30 hashtags).' },
             agendado_para: dataSchema,
             midia_ids: { type: 'array', items: { type: 'integer' }, description: 'IDs devolvidos por enviar_midia, na ordem do carrossel.' },
@@ -123,10 +129,11 @@ export class ServidorMcp {
             capa_midia_id: { type: 'integer', description: 'Reels: id da imagem de capa (enviar_midia com finalidade "capa").' },
             capa_quadro_ms: { type: 'integer', description: 'Reels sem imagem de capa: momento do vídeo, em milissegundos, usado como capa.' },
           },
-          required: ['legenda', 'midia_ids'],
+          required: ['midia_ids'],
         },
         executar: async (a, origem) => this.resumo(this.servico.criar({
-          tipo: a.tipo ?? 'auto', legenda: a.legenda, agendado_para: this.data(a.agendado_para),
+          tipo: a.tipo ?? 'auto', legenda: a.legenda ?? '', agendado_para: this.data(a.agendado_para),
+          formato: a.formato === 'story' ? 'story' : 'feed', compartilhar_story: Boolean(a.compartilhar_story),
           midia_ids: a.midia_ids ?? [], observacao: a.observacao ?? null,
           capa_midia_id: a.capa_midia_id ?? null, thumb_offset_ms: a.capa_quadro_ms ?? null,
         }, origem)),
@@ -138,7 +145,9 @@ export class ServidorMcp {
           type: 'object',
           properties: {
             id: idSchema,
-            tipo: { type: 'string', enum: ['imagem', 'carrossel', 'reels'] },
+            tipo: { type: 'string', enum: ['imagem', 'carrossel', 'reels', 'story'] },
+            formato: { type: 'string', enum: ['feed', 'story'] },
+            compartilhar_story: { type: 'boolean' },
             legenda: { type: 'string' },
             agendado_para: dataSchema,
             midia_ids: { type: 'array', items: { type: 'integer' } },
@@ -150,7 +159,7 @@ export class ServidorMcp {
         },
         executar: async (a, origem) => {
           const dados: Record<string, unknown> = {};
-          for (const k of ['tipo', 'legenda', 'midia_ids', 'observacao', 'capa_midia_id']) if (a[k] !== undefined) dados[k] = a[k];
+          for (const k of ['tipo', 'formato', 'compartilhar_story', 'legenda', 'midia_ids', 'observacao', 'capa_midia_id']) if (a[k] !== undefined) dados[k] = a[k];
           if (a.capa_quadro_ms !== undefined) dados.thumb_offset_ms = a.capa_quadro_ms;
           if (a.agendado_para !== undefined) dados.agendado_para = this.data(a.agendado_para);
           return this.resumo(this.servico.editar(a.id, dados, origem));
@@ -213,6 +222,17 @@ export class ServidorMcp {
         },
       },
       {
+        name: 'resumo_metricas',
+        description: 'Resumo completo do período para analisar e planejar: totais com o período anterior, série diária, interações por tipo, alcance de seguidores x não seguidores, desempenho médio por formato (reels, carrossel, post, stories), ranking dos posts, horários com mais seguidores online e público (idade, gênero, cidades).',
+        inputSchema: { type: 'object', properties: { dias: { type: 'integer', enum: [7, 30, 90], description: 'Período (padrão 30).' } } },
+        executar: async (a) => {
+          const dias = [7, 30, 90].includes(a.dias) ? a.dias : 30;
+          const r = resumoMetricas(this.banco, this.fuso, dias, () => null);
+          const enxuto = (p: any) => ({ ...p, legenda: p.legenda.slice(0, 120), miniatura: undefined });
+          return { ...r, posts: r.posts.map(enxuto), stories: r.stories.map(enxuto) };
+        },
+      },
+      {
         name: 'status_servico',
         description: 'Situação do serviço: token da Meta e contagem de posts por status.',
         inputSchema: { type: 'object', properties: {} },
@@ -254,8 +274,8 @@ export class ServidorMcp {
         return ok({
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'escotilhaprodutora-social', version: '0.2.0' },
-          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. O tipo é detectado sozinho. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
+          serverInfo: { name: 'escotilhaprodutora-social', version: '0.3.0' },
+          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
         });
       }
       case 'ping':

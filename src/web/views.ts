@@ -1,6 +1,7 @@
 // Páginas do painel. HTML renderizado no servidor; CSS e JS em public/.
 import type { PostCompleto, MidiaVisivel } from '../servico.ts';
 import type { StatusPost } from '../db.ts';
+import type { Resumo, Kpi, DiaConta, PostMetrica } from '../analise.ts';
 import { escapar as e, formatarDataLocal, paraInputLocal, partesNoFuso } from '../util.ts';
 
 export const ROTULO_STATUS: Record<StatusPost, string> = {
@@ -12,8 +13,8 @@ export const ROTULO_STATUS: Record<StatusPost, string> = {
   erro: 'Erro',
   cancelado: 'Cancelado',
 };
-const ROTULO_TIPO: Record<string, string> = { imagem: 'Post', carrossel: 'Carrossel', reels: 'Reels' };
-const ICONE_TIPO: Record<string, string> = { imagem: 'imagem', carrossel: 'carrossel', reels: 'reels' };
+const ROTULO_TIPO: Record<string, string> = { imagem: 'Post', carrossel: 'Carrossel', reels: 'Reels', story: 'Stories' };
+const ICONE_TIPO: Record<string, string> = { imagem: 'imagem', carrossel: 'carrossel', reels: 'reels', story: 'story' };
 const ROTULO_ORIGEM: Record<string, string> = { painel: 'Você', claude: 'Claude', hermes: 'Hermes', mcp: 'IA', sistema: 'Sistema' };
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -79,7 +80,7 @@ export function paginaLogin(erro: string | null): string {
     titulo: 'Entrar', erro,
     conteudo: `
     <section class="login">
-      <div class="login__marca">${icone('instagram', 'ic ic--grande')}<div><strong>Social</strong><span>@deliveryzim</span></div></div>
+      <div class="login__marca"><strong>Social</strong><span>@deliveryzim</span></div>
       <form method="post" action="/login" class="form">
         <label>Senha<input type="password" name="senha" autocomplete="current-password" required autofocus></label>
         <button class="botao botao--principal botao--largo">Entrar</button>
@@ -100,7 +101,8 @@ function miniatura(p: PostCompleto, classe = 'mini'): string {
 }
 
 function tipoTexto(p: PostCompleto): string {
-  return `${icone(ICONE_TIPO[p.tipo] ?? 'imagem', 'ic ic--p')} ${ROTULO_TIPO[p.tipo]}${p.tipo === 'carrossel' ? ` · ${p.midias.length}` : ''}`;
+  const extra = p.tipo === 'carrossel' ? ` · ${p.midias.length}` : p.compartilhar_story ? ' + stories' : '';
+  return `${icone(ICONE_TIPO[p.tipo] ?? 'imagem', 'ic ic--p')} ${ROTULO_TIPO[p.tipo]}${extra}`;
 }
 
 // ---------- calendário ----------
@@ -111,16 +113,16 @@ export function paginaCalendario(op: {
   dias: DiaCalendario[]; pendentes: number; erros: number; fuso: string; csrf: string; aviso?: string | null; erro?: string | null;
 }): string {
   const chip = (p: PostCompleto) => `
-    <a class="chip chip--${p.status}" href="/posts/${p.id}" title="${e(ROTULO_STATUS[p.status])}: ${e(p.legenda.slice(0, 80))}">
+    <a class="chip chip--${p.status}${p.tipo === 'story' ? ' chip--story' : ''}" href="/posts/${p.id}" title="${e(ROTULO_STATUS[p.status])}: ${e(p.legenda.slice(0, 80))}">
       ${miniatura(p, 'chip__mini')}
-      <span class="chip__texto"><span class="chip__hora">${hora(p.agendado_para, op.fuso)}</span><span class="chip__status">${ROTULO_STATUS[p.status]}</span></span>
+      <span class="chip__texto"><span class="chip__hora">${hora(p.agendado_para, op.fuso)}${p.tipo === 'story' ? ' · Stories' : ''}</span><span class="chip__status">${ROTULO_STATUS[p.status]}</span></span>
     </a>`;
   const cartao = (p: PostCompleto) => `
-    <a class="cartao-semana cartao-semana--${p.status}" href="/posts/${p.id}">
+    <a class="cartao-semana cartao-semana--${p.status}${p.tipo === 'story' ? ' cartao-semana--story' : ''}" href="/posts/${p.id}">
       ${miniatura(p, 'cartao-semana__mini')}
       <span class="cartao-semana__linha"><strong>${hora(p.agendado_para, op.fuso)}</strong><span class="discreto">${tipoTexto(p)}</span></span>
       ${selo(p.status)}
-      <span class="cartao-semana__legenda">${e(p.legenda.slice(0, 90))}</span>
+      <span class="cartao-semana__legenda">${p.tipo === 'story' ? (p.origem_post_id ? `Repete o post #${p.origem_post_id}` : 'Stories') : e(p.legenda.slice(0, 90))}</span>
     </a>`;
   const avisoFila = op.pendentes || op.erros ? `
     <div class="faixa">
@@ -169,8 +171,8 @@ export function paginaCalendario(op: {
     </header>
     ${avisoFila}
     <div class="legenda-status" aria-hidden="true">
-      <span class="ponto ponto--rascunho"></span>Rascunho <span class="ponto ponto--aguardando_aprovacao"></span>Aguardando
-      <span class="ponto ponto--aprovado"></span>Aprovado <span class="ponto ponto--publicado"></span>Publicado <span class="ponto ponto--erro"></span>Erro
+      <span><i class="ponto ponto--rascunho"></i>Rascunho</span><span><i class="ponto ponto--aguardando_aprovacao"></i>Aguardando</span>
+      <span><i class="ponto ponto--aprovado"></i>Aprovado</span><span><i class="ponto ponto--publicado"></i>Publicado</span><span><i class="ponto ponto--erro"></i>Erro</span>
     </div>
     <div class="so-grande">${grade}</div>
     <div class="so-pequeno">${listaAgenda}</div>`,
@@ -186,7 +188,7 @@ function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
     <div class="post__info">
       <div class="post__linha">${selo(p.status)} <span class="discreto">${tipoTexto(p)} · ${icone(p.criado_por === 'painel' ? 'instagram' : 'robo', 'ic ic--p')} ${ROTULO_ORIGEM[p.criado_por] ?? e(p.criado_por)}</span></div>
       <a href="/posts/${p.id}" class="post__data">${e(formatarDataLocal(p.agendado_para, fuso) || 'Sem data')}</a>
-      <p class="post__legenda">${e(p.legenda.slice(0, 180))}${p.legenda.length > 180 ? '…' : ''}</p>
+      <p class="post__legenda">${p.tipo === 'story' ? (p.origem_post_id ? `Stories que repete o post #${p.origem_post_id}` : 'Stories (sem legenda)') : `${e(p.legenda.slice(0, 180))}${p.legenda.length > 180 ? '…' : ''}`}</p>
       ${p.erro ? `<p class="post__erro">${icone('alerta', 'ic ic--p')} ${e(p.erro)}</p>` : ''}
       ${p.permalink ? `<a href="${e(p.permalink)}" target="_blank" rel="noopener" class="link-externo">Ver no Instagram ${icone('externo', 'ic ic--p')}</a>` : ''}
     </div>
@@ -234,6 +236,8 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
     midias: (p?.midias ?? []).map(midiaJson),
     capa: p?.capa ? midiaJson(p.capa) : null,
     quadroMs: p?.thumb_offset_ms ?? null,
+    formato: p?.tipo === 'story' ? 'story' : 'feed',
+    compartilhar: Boolean(p?.compartilhar_story),
     drive: op.driveConectado,
     editavel,
   };
@@ -272,6 +276,7 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
       <input type="hidden" name="midia_ids" id="midia_ids">
       <input type="hidden" name="capa_midia_id" id="capa_midia_id">
       <input type="hidden" name="thumb_offset_ms" id="thumb_offset_ms">
+      <input type="hidden" name="formato" id="formato" value="${p?.tipo === 'story' ? 'story' : 'feed'}">
       <fieldset ${editavel ? '' : 'disabled'} class="editor__grade">
         <section class="painel-bloco editor__midias">
           <div class="painel-bloco__topo">
@@ -280,7 +285,7 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
           </div>
           <div class="soltar" id="soltar">
             ${icone('upload', 'ic ic--grande')}
-            <p><strong>Arraste imagens ou um vídeo para cá</strong><br><span class="discreto">JPEG, PNG, WEBP ou MP4. 1 vídeo vira reels, 1 imagem vira post, 2 ou mais viram carrossel.</span></p>
+            <p><strong>Arraste imagens ou um vídeo para cá</strong><br><span class="discreto">JPEG, PNG, WEBP ou MP4. Com 1 arquivo você escolhe feed ou stories; 2 ou mais viram carrossel.</span></p>
             <div class="soltar__botoes">
               <label class="botao">${icone('upload')}Enviar do computador<input type="file" id="arquivo" accept="image/jpeg,image/png,image/webp,video/mp4" multiple hidden></label>
               ${botaoDrive}
@@ -288,6 +293,17 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
           </div>
           <p class="status-envio" id="status-envio" role="status"></p>
           <ol class="midias" id="midias" aria-label="Ordem das mídias"></ol>
+          <div class="formato" id="formato-escolha" hidden>
+            <p class="formato__pergunta" id="formato-pergunta">Onde publicar?</p>
+            <div class="formato__opcoes" role="group" aria-labelledby="formato-pergunta">
+              <button type="button" class="formato__opcao" data-formato="feed" aria-pressed="false">${icone('reels')}<span><span data-rotulo-feed>Reels</span><small data-detalhe-feed>Fica no perfil, com legenda</small></span></button>
+              <button type="button" class="formato__opcao" data-formato="story" aria-pressed="false">${icone('story')}<span>Stories<small>Some em 24 horas, sem legenda</small></span></button>
+            </div>
+          </div>
+          <label class="repetir-story" id="repetir-story" hidden>
+            <input type="checkbox" name="compartilhar_story" value="1" ${p?.compartilhar_story ? 'checked' : ''}>
+            <span>Também mostrar nos stories<small>Logo depois de publicar no feed, o painel posta a mesma mídia nos stories (imagem sobre o fundo laranja da marca).</small></span>
+          </label>
           <section class="capa" id="capa" hidden>
             <h3>Capa do reels</h3>
             <div class="alternar alternar--pequeno" role="tablist">
@@ -312,11 +328,12 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
         </section>
         <section class="painel-bloco editor__texto">
           <label>Data e hora (horário de Fortaleza)<input type="datetime-local" name="agendado_para" value="${e(valorData)}"></label>
-          <label>Legenda
+          <p class="aviso-story" id="aviso-story" hidden>${icone('story')}<span>Stories não têm legenda. Se a imagem não for vertical (9:16), o painel coloca ela sobre o fundo laranja da marca. Vídeos de até 60 segundos.</span></p>
+          <label id="campo-legenda">Legenda
             <textarea name="legenda" rows="14" maxlength="2200" id="legenda" placeholder="Escreva a legenda com as hashtags">${e(p?.legenda ?? '')}</textarea>
           </label>
-          <p class="contadores discreto"><span id="contador">0</span> / 2.200 caracteres · <span id="hashtags">0</span> / 30 hashtags</p>
-          <div class="previa" aria-hidden="true">
+          <p class="contadores discreto" id="contadores"><span id="contador">0</span> / 2.200 caracteres · <span id="hashtags">0</span> / 30 hashtags</p>
+          <div class="previa" id="previa" aria-hidden="true">
             <div class="previa__topo">${icone('instagram', 'ic ic--p')} deliveryzim</div>
             <div class="previa__midia" id="previa-midia"></div>
             <p class="previa__legenda" id="previa-legenda"></p>
@@ -347,48 +364,180 @@ function dialogoDrive(): string {
 }
 
 // ---------- métricas ----------
-export function paginaMetricas(op: { posts: Record<string, any>[]; conta: Record<string, any>[]; csrf: string; aviso?: string | null; erro?: string | null; fuso: string; pendentes: number }): string {
-  const n = (v: unknown) => (typeof v === 'number' ? v.toLocaleString('pt-BR') : '—');
-  const ultima = op.conta[0];
-  const anterior = op.conta[7];
-  const variacao = ultima && anterior && typeof ultima.seguidores === 'number' && typeof anterior.seguidores === 'number'
-    ? ultima.seguidores - anterior.seguidores : null;
-  const somar = (k: string) => op.conta.slice(0, 7).reduce((t, r) => t + (typeof r[k] === 'number' ? r[k] : 0), 0);
-  const destaques = `
-    <div class="numeros">
-      <div class="numero"><span class="numero__rotulo">Seguidores</span><strong>${n(ultima?.seguidores)}</strong><span class="discreto">${variacao === null ? 'sem comparação ainda' : `${variacao >= 0 ? '+' : ''}${variacao} em 7 dias`}</span></div>
-      <div class="numero"><span class="numero__rotulo">Alcance (7 dias)</span><strong>${n(op.conta.length ? somar('alcance') : null)}</strong><span class="discreto">contas diferentes por dia, somadas</span></div>
-      <div class="numero"><span class="numero__rotulo">Visualizações (7 dias)</span><strong>${n(op.conta.length ? somar('visualizacoes') : null)}</strong></div>
-      <div class="numero"><span class="numero__rotulo">Cliques no link (7 dias)</span><strong>${n(op.conta.length ? somar('cliques_link') : null)}</strong></div>
+const NOMES_FORMATO: Record<string, string> = { reels: 'Reels', carrossel: 'Carrossel', imagem: 'Post', story: 'Stories' };
+const NAVEGACAO: Record<string, string> = { TAP_FORWARD: 'Avançou', TAP_BACK: 'Voltou', TAP_EXIT: 'Saiu', SWIPE_FORWARD: 'Próximo perfil' };
+const GENERO: Record<string, string> = { F: 'Mulheres', M: 'Homens', U: 'Não informado' };
+
+function grafico(dados: unknown): string {
+  return `<div class="grafico-area" data-grafico="${e(JSON.stringify(dados))}"></div>`;
+}
+
+function diaCurto(data: string): string {
+  const [, m, d] = data.split('-');
+  return `${Number(d)}/${Number(m)}`;
+}
+
+function diaLongo(data: string): string {
+  const dt = new Date(`${data}T12:00:00Z`);
+  return `${DIAS[dt.getUTCDay()]}, ${diaCurto(data)}`;
+}
+
+export function paginaMetricas(op: { r: Resumo; csrf: string; aviso?: string | null; erro?: string | null; fuso: string; pendentes: number; ordem: string }): string {
+  const r = op.r;
+  const n = (v: unknown) => (typeof v === 'number' ? Math.round(v).toLocaleString('pt-BR') : '—');
+  const pct = (v: number | null) => (v === null ? '—' : `${(v * 100).toFixed(1).replace('.', ',')}%`);
+  const seg = (ms: number | null) => (ms === null ? '—' : `${(ms / 1000).toFixed(1).replace('.', ',')} s`);
+  const periodoTxt = r.periodo.dias === 7 ? 'nos últimos 7 dias' : `nos últimos ${r.periodo.dias} dias`;
+
+  const delta = (atual: number | null, anterior: number | null, absoluto = false) => {
+    if (atual === null || anterior === null) return `<span class="kpi__delta kpi__delta--igual">sem comparação ainda</span>`;
+    const dif = atual - anterior;
+    if (dif === 0) return `<span class="kpi__delta kpi__delta--igual">igual ao período anterior</span>`;
+    const sobe = dif > 0;
+    const txt = absoluto || !anterior ? `${sobe ? '+' : ''}${n(dif)}` : `${sobe ? '+' : ''}${((dif / anterior) * 100).toFixed(0)}%`;
+    return `<span class="kpi__delta kpi__delta--${sobe ? 'sobe' : 'desce'}">${icone(sobe ? 'seta-cima' : 'seta-baixo', 'ic ic--p')}${txt} ${absoluto ? 'no período' : 'vs. anterior'}</span>`;
+  };
+  const kpi = (rotulo: string, k: Kpi, campoSerie: keyof DiaConta | null, absoluto = false) => `
+    <div class="kpi">
+      <span class="kpi__rotulo">${rotulo}</span>
+      <span class="kpi__valor">${n(k.valor)}</span>
+      ${delta(k.valor, k.anterior, absoluto)}
+      ${campoSerie ? grafico({ tipo: 'spark', dados: r.serie.map((d) => d[campoSerie]) }) : ''}
     </div>`;
-  const linhasPosts = op.posts.map((r) => `
-    <tr>
-      <td>${e(formatarDataLocal(r.publicado_em, op.fuso))}</td>
-      <td class="col-legenda">${r.permalink ? `<a href="${e(r.permalink)}" target="_blank" rel="noopener">${e(String(r.legenda).slice(0, 70))}</a>` : e(String(r.legenda).slice(0, 70))}</td>
-      <td>${ROTULO_TIPO[r.tipo] ?? e(r.tipo)}</td>
-      <td class="num">${n(r.visualizacoes)}</td><td class="num">${n(r.alcance)}</td><td class="num">${n(r.curtidas)}</td>
-      <td class="num">${n(r.comentarios)}</td><td class="num">${n(r.salvamentos)}</td><td class="num">${n(r.compartilhamentos)}</td>
-    </tr>`).join('');
-  const linhasConta = op.conta.map((r) => `
-    <tr><td>${e(r.data)}</td><td class="num">${n(r.seguidores)}</td><td class="num">${n(r.alcance)}</td><td class="num">${n(r.visualizacoes)}</td><td class="num">${n(r.cliques_link)}</td></tr>`).join('');
+
+  const perfil = r.perfil ? `
+    <section class="perfil" aria-label="Perfil">
+      <span class="perfil__foto" aria-hidden="true">${icone('instagram')}</span>
+      <div>
+        <div class="perfil__nome">@${e(r.perfil.username ?? 'deliveryzim')}</div>
+        ${r.perfil.biography ? `<p class="perfil__bio">${e(String(r.perfil.biography).slice(0, 160))}</p>` : ''}
+      </div>
+      <div class="perfil__numeros">
+        <div class="perfil__numero"><strong>${n(r.perfil.followers_count)}</strong><span>seguidores</span></div>
+        <div class="perfil__numero"><strong>${n(r.perfil.follows_count)}</strong><span>seguindo</span></div>
+        <div class="perfil__numero"><strong>${n(r.perfil.media_count)}</strong><span>publicações</span></div>
+      </div>
+    </section>` : '';
+
+  const k = r.kpis;
+  const kpis = `
+    <div class="kpis">
+      ${kpi('Seguidores', k.seguidores, 'seguidores', true)}
+      ${kpi('Alcance', k.alcance, 'alcance')}
+      ${kpi('Visualizações', k.visualizacoes, 'visualizacoes')}
+      ${kpi('Interações', k.interacoes, 'interacoes')}
+      ${kpi('Contas engajadas', k.contas_engajadas, 'contas_engajadas')}
+      ${kpi('Cliques no link da bio', k.cliques_link, 'cliques_link')}
+    </div>`;
+
+  const serieDe = (campo: keyof DiaConta, unidade: string) => r.serie.map((d) => ({ rotulo: diaCurto(d.data), titulo: diaLongo(d.data), valor: d[campo] as number | null }));
+  const total = (campo: keyof DiaConta) => n(r.serie.reduce((t, d) => t + ((d[campo] as number | null) ?? 0), 0));
+  const cartao = (classe: string, titulo: string, extra: string, corpo: string, nota = '') => `
+    <section class="painel-bloco grafico ${classe}">
+      <div class="grafico__topo"><h2>${titulo}</h2>${extra}</div>
+      ${corpo}
+      ${nota ? `<p class="grafico__nota">${nota}</p>` : ''}
+    </section>`;
+
+  const alcanceDia = cartao('g-8', 'Alcance por dia', `<span class="grafico__total">${total('alcance')}</span>`,
+    grafico({ tipo: 'colunas', titulo: 'Alcance por dia', unidade: 'contas', dados: serieDe('alcance', 'contas') }),
+    'Contas diferentes que viram algum conteúdo seu no dia.');
+  const seguidores = cartao('g-4', 'Seguidores', '',
+    grafico({ tipo: 'linha', titulo: 'Seguidores', unidade: 'seguidores', dados: serieDe('seguidores', 'seguidores') }),
+    'Total de seguidores lido a cada dia.');
+  const viewsDia = cartao('g-8', 'Visualizações por dia', `<span class="grafico__total">${total('visualizacoes')}</span>`,
+    grafico({ tipo: 'colunas', titulo: 'Visualizações por dia', unidade: 'visualizações', dados: serieDe('visualizacoes', '') }),
+    'Quantas vezes seus posts, reels e stories foram vistos.');
+  const publico = r.alcancePublico;
+  const quem = cartao('g-4', 'Quem você alcançou', '',
+    `<div class="segmentado">
+      ${grafico({ tipo: 'segmentado', titulo: 'Seguidores e não seguidores', vazio: 'Sem leitura ainda.', dados: publico ? [{ nome: 'Seguidores', valor: publico.seguidores }, { nome: 'Não seguidores', valor: publico.naoSeguidores }] : [] })}
+      <p class="legenda-grafico"><span><i class="chave chave--1"></i>Seguidores ${publico ? n(publico.seguidores) : ''}</span><span><i class="chave chave--2"></i>Não seguidores ${publico ? n(publico.naoSeguidores) : ''}</span></p>
+    </div>
+    <h3>Visualizações por formato</h3>
+    ${grafico({ tipo: 'barras', titulo: 'Visualizações por formato', vazio: 'Sem leitura ainda.', dados: r.viewsPorFormato })}`,
+    'Não seguidores altos mostram que o conteúdo está chegando em gente nova.');
+  const ganhos = cartao('g-6', 'Seguidores ganhos e perdidos', `<p class="legenda-grafico"><span><i class="chave chave--1"></i>Começaram a seguir</span><span><i class="chave chave--2"></i>Deixaram de seguir</span></p>`,
+    grafico({ tipo: 'divergente', titulo: 'Seguidores ganhos e perdidos', vazio: 'A Meta só mostra este dado para contas com 100 seguidores ou mais.',
+      dados: r.serie.map((d) => ({ rotulo: diaCurto(d.data), titulo: diaLongo(d.data), cima: d.novos_seguidores, baixo: d.deixaram_de_seguir })) }));
+  const interacoes = cartao('g-6', 'Interações por tipo', `<span class="grafico__total">${n(k.interacoes.valor)}</span>`,
+    grafico({ tipo: 'barras', titulo: 'Interações por tipo', vazio: 'Nenhuma interação no período.', dados: r.interacoesPorTipo }));
+  const formatos = cartao('g-6', 'Alcance médio por formato', '',
+    grafico({ tipo: 'barras', titulo: 'Alcance médio por formato', vazio: 'Publique pelo painel para comparar formatos.',
+      dados: r.porFormato.filter((f) => f.alcance !== null).sort((a, b) => (b.alcance ?? 0) - (a.alcance ?? 0))
+        .map((f) => ({ nome: NOMES_FORMATO[f.tipo] ?? f.tipo, valor: Math.round(f.alcance ?? 0), dica: `${f.posts} publicação(ões) · engajamento ${pct(f.engajamento)}` })) }),
+    'Média por publicação no período. Passe o mouse para ver o engajamento de cada formato.');
+  const horas = r.horarios?.horas ?? null;
+  const top = horas ? horas.map((v, h) => ({ v, h })).sort((a, b) => b.v - a.v).slice(0, 3).map((x) => x.h) : [];
+  const horarios = cartao('g-6', 'Quando seus seguidores estão online', top.length ? `<span class="grafico__total">Melhores: ${top.sort((a, b) => a - b).map((h) => `${h}h`).join(', ')}</span>` : '',
+    grafico({ tipo: 'colunas', titulo: 'Seguidores online por hora', unidade: 'seguidores online (média)', vazio: 'A Meta só mostra este dado para contas com 100 seguidores ou mais.',
+      dados: horas ? horas.map((v, h) => ({ rotulo: `${h}h`, titulo: `${h}h às ${h + 1}h`, valor: v, destaque: top.includes(h) })) : [] }),
+    'Média dos últimos 30 dias, no horário de Fortaleza. As colunas escuras são os 3 melhores horários.');
+
+  const dem = r.demografia;
+  const listaDem = (q: Record<string, number> | undefined, rotulo: (k: string) => string, limite: number) => {
+    if (!q) return [];
+    const totalQ = Object.values(q).reduce((a, b) => a + b, 0) || 1;
+    return Object.entries(q).sort((a, b) => b[1] - a[1]).slice(0, limite).map(([kk, v]) => ({ nome: rotulo(kk), valor: v / totalQ, dica: `${n(v)} pessoas` }));
+  };
+  const fonteDem = dem?.seguidores ?? dem?.engajados;
+  const publicoDem = fonteDem ? `
+    <div class="graficos">
+      ${cartao('g-4', 'Idade', '', grafico({ tipo: 'barras', porcento: true, titulo: 'Idade', dados: listaDem(fonteDem.age, (x) => `${x} anos`, 7).sort((a, b) => a.nome.localeCompare(b.nome)) }))}
+      ${cartao('g-4', 'Gênero', '', grafico({ tipo: 'barras', porcento: true, titulo: 'Gênero', dados: listaDem(fonteDem.gender, (x) => GENERO[x] ?? x, 3) }))}
+      ${cartao('g-4', 'Cidades', '', grafico({ tipo: 'barras', porcento: true, titulo: 'Cidades', dados: listaDem(fonteDem.city, (x) => x.split(',')[0], 6) }))}
+    </div>
+    <p class="grafico__nota">${dem?.seguidores ? 'Seus seguidores' : 'Quem interagiu com você'}, neste mês.</p>`
+    : `<p class="vazio">Idade, gênero e cidades aparecem quando a conta passar de 100 seguidores (regra da Meta).</p>`;
+
+  // Ranking de posts
+  const ordens: Record<string, (p: PostMetrica) => number> = {
+    alcance: (p) => p.alcance ?? -1, visualizacoes: (p) => p.visualizacoes ?? -1, interacoes: (p) => p.interacoes ?? -1,
+    engajamento: (p) => p.engajamento ?? -1, salvamentos: (p) => p.salvamentos ?? -1, compartilhamentos: (p) => p.compartilhamentos ?? -1,
+    recentes: (p) => new Date(p.publicado_em ?? 0).getTime(),
+  };
+  const ordem = ordens[op.ordem] ? op.ordem : 'alcance';
+  const posts = [...r.posts].sort((a, b) => ordens[ordem](b) - ordens[ordem](a));
+  const th = (chave: string, texto: string) => `<th class="num" ${ordem === chave ? 'aria-sort="descending"' : ''}><a href="?dias=${r.periodo.dias}&ordem=${chave}#posts">${texto}${ordem === chave ? ' ↓' : ''}</a></th>`;
+  const celulaPost = (p: PostMetrica) => `<div class="tabela-post">${p.miniatura ? `<img src="${e(p.miniatura)}" alt="" loading="lazy">` : '<span class="sem-mini"></span>'}<span>${p.permalink ? `<a href="${e(p.permalink)}" target="_blank" rel="noopener">${e(p.legenda.slice(0, 60) || 'Sem legenda')}</a>` : e(p.legenda.slice(0, 60) || 'Sem legenda')}</span></div>`;
+  const tabelaPosts = posts.length ? `<div class="tabela-rolagem"><table>
+    <thead><tr><th>Post</th><th><a href="?dias=${r.periodo.dias}&ordem=recentes#posts">Publicado${ordem === 'recentes' ? ' ↓' : ''}</a></th><th>Formato</th>${th('alcance', 'Alcance')}${th('visualizacoes', 'Visualizações')}<th class="num">Curtidas</th><th class="num">Comentários</th>${th('salvamentos', 'Salvos')}${th('compartilhamentos', 'Compart.')}${th('interacoes', 'Interações')}${th('engajamento', 'Engajamento')}<th class="num">Seguiram</th><th class="num">Tempo médio</th></tr></thead>
+    <tbody>${posts.map((p, i) => `<tr${i === 0 && posts.length > 1 ? ' class="melhor"' : ''}>
+      <td>${celulaPost(p)}</td><td>${e(formatarDataLocal(p.publicado_em, op.fuso))}</td><td>${NOMES_FORMATO[p.tipo] ?? e(p.tipo)}${i === 0 && posts.length > 1 ? ' <span class="selo selo--publicado">Melhor</span>' : ''}</td>
+      <td class="num">${n(p.alcance)}</td><td class="num">${n(p.visualizacoes)}</td><td class="num">${n(p.curtidas)}</td><td class="num">${n(p.comentarios)}</td>
+      <td class="num">${n(p.salvamentos)}</td><td class="num">${n(p.compartilhamentos)}</td><td class="num">${n(p.interacoes)}</td><td class="num">${pct(p.engajamento)}</td>
+      <td class="num">${n(p.seguiram)}</td><td class="num">${p.tipo === 'reels' ? seg(p.tempo_medio_ms) : '—'}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="vazio">Nenhum post publicado pelo painel neste período.</p>';
+
+  const tabelaStories = r.stories.length ? `<div class="tabela-rolagem"><table>
+    <thead><tr><th>Stories</th><th>Publicado</th><th class="num">Alcance</th><th class="num">Visualizações</th><th class="num">Respostas</th><th class="num">Compart.</th>${Object.values(NAVEGACAO).map((x) => `<th class="num">${x}</th>`).join('')}</tr></thead>
+    <tbody>${r.stories.map((p) => `<tr><td>${celulaPost({ ...p, legenda: p.origem_post_id ? `Do post #${p.origem_post_id}` : `Stories #${p.id}` })}</td><td>${e(formatarDataLocal(p.publicado_em, op.fuso))}</td>
+      <td class="num">${n(p.alcance)}</td><td class="num">${n(p.visualizacoes)}</td><td class="num">${n(p.respostas)}</td><td class="num">${n(p.compartilhamentos)}</td>
+      ${Object.keys(NAVEGACAO).map((kk) => `<td class="num">${n(p.navegacao?.[kk] ?? null)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="grafico__nota">A Meta só guarda números de stories por 24 horas; o painel lê de hora em hora enquanto ele está no ar. Com menos de 5 visualizações a Meta não mostra os números.</p>`
+    : '<p class="vazio">Nenhum story publicado pelo painel neste período.</p>';
+
+  const tabelaDias = `<details class="painel-bloco"><summary><strong>Ver os números de cada dia</strong></summary>
+    <div class="tabela-rolagem"><table><thead><tr><th>Dia</th><th class="num">Seguidores</th><th class="num">Alcance</th><th class="num">Visualizações</th><th class="num">Interações</th><th class="num">Contas engajadas</th><th class="num">Cliques no link</th><th class="num">Novos</th><th class="num">Saíram</th></tr></thead>
+    <tbody>${[...r.serie].reverse().map((d) => `<tr><td>${diaLongo(d.data)}</td><td class="num">${n(d.seguidores)}</td><td class="num">${n(d.alcance)}</td><td class="num">${n(d.visualizacoes)}</td><td class="num">${n(d.interacoes)}</td><td class="num">${n(d.contas_engajadas)}</td><td class="num">${n(d.cliques_link)}</td><td class="num">${n(d.novos_seguidores)}</td><td class="num">${n(d.deixaram_de_seguir)}</td></tr>`).join('')}</tbody></table></div></details>`;
+
+  const opcaoDias = (d: number) => `<a class="alternar__opcao${r.periodo.dias === d ? ' alternar__opcao--ativa' : ''}" href="?dias=${d}"${r.periodo.dias === d ? ' aria-current="true"' : ''}>${d} dias</a>`;
   return layout({
     titulo: 'Métricas', logado: true, ativo: 'metricas', csrf: op.csrf, aviso: op.aviso, erro: op.erro, pendentes: op.pendentes,
+    scripts: ['graficos.js'],
     conteudo: `
-    <header class="topo-pagina"><h1>Métricas</h1>
-      <div class="topo-pagina__acoes"><form method="post" action="/acoes/metricas">${csrfInput(op.csrf)}<button class="botao">Atualizar agora</button></form></div>
+    <header class="topo-pagina">
+      <div><h1>Métricas</h1><p class="topo-pagina__sub">Resultados ${periodoTxt} · leitura automática todo dia às 7h${r.atualizadoEm ? ` (última: ${diaCurto(r.atualizadoEm)})` : ''}</p></div>
+      <div class="topo-pagina__acoes"><form method="post" action="/acoes/metricas">${csrfInput(op.csrf)}<button class="botao">${icone('atualizar')}Atualizar agora</button></form></div>
     </header>
-    <p class="discreto">Lidas todo dia às 7h. Cada linha mostra a leitura mais recente.</p>
-    ${destaques}
-    <section class="bloco"><h2>Posts</h2>
-      ${op.posts.length ? `<div class="tabela-rolagem"><table>
-        <thead><tr><th>Publicado</th><th>Post</th><th>Tipo</th><th>Visualizações</th><th>Alcance</th><th>Curtidas</th><th>Comentários</th><th>Salvamentos</th><th>Compart.</th></tr></thead>
-        <tbody>${linhasPosts}</tbody></table></div>` : '<p class="vazio">Ainda não há posts publicados pelo serviço.</p>'}
-    </section>
-    <section class="bloco"><h2>Conta por dia</h2>
-      ${op.conta.length ? `<div class="tabela-rolagem"><table>
-        <thead><tr><th>Dia</th><th>Seguidores</th><th>Alcance</th><th>Visualizações</th><th>Cliques no link</th></tr></thead>
-        <tbody>${linhasConta}</tbody></table></div>` : '<p class="vazio">Ainda não há leituras da conta.</p>'}
-    </section>`,
+    <div class="filtros"><div class="alternar" role="group" aria-label="Período">${opcaoDias(7)}${opcaoDias(30)}${opcaoDias(90)}</div></div>
+    ${perfil}
+    ${kpis}
+    <div class="graficos">${alcanceDia}${seguidores}${viewsDia}${quem}${ganhos}${interacoes}${formatos}${horarios}</div>
+    <section class="bloco"><div class="bloco__topo"><h2>Público</h2></div>${publicoDem}</section>
+    <section class="bloco" id="posts"><div class="bloco__topo"><h2>Posts do período <span class="contagem">${posts.length}</span></h2><span class="discreto">Clique no nome de uma coluna para ordenar</span></div>${tabelaPosts}</section>
+    <section class="bloco"><div class="bloco__topo"><h2>Stories do período <span class="contagem">${r.stories.length}</span></h2></div>${tabelaStories}</section>
+    ${tabelaDias}`,
   });
 }
 

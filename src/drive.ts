@@ -280,11 +280,12 @@ export async function arquivarPublicados(drive: Drive, midias: Midias, banco: Ba
   }
   let arquivados = 0;
   for (const m of linhas) {
-    if (!m.drive_file_id) {
+    // Vídeo repetido nos stories é o mesmo arquivo do reels: não sobe duas vezes.
+    if (!m.drive_file_id && !(m.finalidade === 'story' && m.tipo === 'video')) {
       const p = partesNoFuso(new Date(m.publicado_em), fuso);
       const pastaMes = await drive.garantirPasta(`${p.ano}-${p.mes}`, raiz);
       const ext = m.tipo === 'video' ? 'mp4' : 'jpg';
-      const nome = `${p.ano}-${p.mes}-${p.dia} post ${m.pid} ${m.finalidade === 'capa' ? 'capa' : `item ${m.ordem + 1}`}.${ext}`;
+      const nome = `${p.ano}-${p.mes}-${p.dia} post ${m.pid} ${m.finalidade === 'capa' ? 'capa' : m.finalidade === 'story' ? 'stories' : `item ${m.ordem + 1}`}.${ext}`;
       const env = await drive.enviar(readFileSync(midias.caminho(m.arquivo)), nome, m.tipo === 'video' ? 'video/mp4' : 'image/jpeg', pastaMes);
       banco.atualizarMidia(m.id, { drive_file_id: env.id, drive_link: env.webViewLink });
     }

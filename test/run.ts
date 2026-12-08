@@ -46,11 +46,19 @@ const meta: Server = createServer(async (req, res) => {
   if (req.method === 'POST' && caminho === `${IG}/media_publish`) return enviar(200, { id: `m${++seq}` });
   if (req.method === 'GET' && /^c\d+$/.test(caminho)) return enviar(200, { status_code: 'FINISHED' });
   if (req.method === 'GET' && /^m\d+$/.test(caminho)) return enviar(200, { permalink: `https://www.instagram.com/p/${caminho}/` });
+  const quebra = (nome: string, pares: Record<string, number>) => enviar(200, { data: [{ name: nome, total_value: { breakdowns: [{ results: Object.entries(pares).map(([k, v]) => ({ dimension_values: [k], value: v })) }] } }] });
   if (req.method === 'GET' && /^m\d+\/insights$/.test(caminho)) {
+    if (params.breakdown === 'story_navigation_action_type') return quebra('navigation', { TAP_FORWARD: 5, TAP_EXIT: 2 });
+    if (params.breakdown) return enviar(400, { error: { message: 'sem quebra', code: 100 } });
     return enviar(200, { data: ['views', 'reach', 'likes', 'comments', 'saved', 'shares'].map((n, i) => ({ name: n, values: [{ value: (i + 1) * 10 }] })) });
   }
   if (req.method === 'GET' && caminho === `${IG}/insights`) {
-    return enviar(200, { data: [{ name: 'reach', total_value: { value: 321 } }, { name: 'views', total_value: { value: 654 } }, { name: 'profile_links_taps', total_value: { value: 7 } }] });
+    if (params.metric === 'online_followers') return enviar(200, { data: [{ name: 'online_followers', values: [{ value: { 0: 4, 14: 40, 20: 30 } }, { value: { 0: 6, 14: 60, 20: 50 } }] }] });
+    if (params.breakdown === 'follow_type') return quebra(params.metric, params.metric === 'reach' ? { FOLLOWER: 200, NON_FOLLOWER: 121 } : { FOLLOWER: 3, NON_FOLLOWER: 1 });
+    if (params.breakdown === 'media_product_type') return quebra(params.metric, { POST: 300, REEL: 250, STORY: 104 });
+    if (params.breakdown === 'age') return quebra(params.metric, { '25-34': 60, '35-44': 40 });
+    if (params.breakdown) return enviar(200, { data: [] });
+    return enviar(200, { data: [{ name: 'reach', total_value: { value: 321 } }, { name: 'views', total_value: { value: 654 } }, { name: 'profile_links_taps', total_value: { value: 7 } }, { name: 'likes', total_value: { value: 12 } }] });
   }
   if (req.method === 'GET' && caminho === IG) return enviar(200, { id: IG, username: 'deliveryzim', followers_count: 1234 });
   enviar(404, { error: { message: `rota falsa inexistente ${caminho}`, code: 100 } });
@@ -159,7 +167,7 @@ await caso('senha: hash confere só com a senha certa', () => {
 });
 
 let idsMidia: number[] = [];
-await caso('mídias: PNG vira JPEG 1080x1350 e proporção errada é recusada', async () => {
+await caso('mídias: PNG vira JPEG 1080x1350; imagem vertical é aceita (vale para stories)', async () => {
   const m = await midias.salvar(await png(1080, 1350));
   assert.equal(m.tipo, 'imagem');
   assert.equal(m.largura, 1080);
@@ -168,8 +176,8 @@ await caso('mídias: PNG vira JPEG 1080x1350 e proporção errada é recusada', 
   assert.equal(detectarTipo(Buffer.from(salvo)), 'jpeg');
   assert.deepEqual(dimensoesJpeg(Buffer.from(salvo)), { largura: 1080, altura: 1350 });
   await assert.rejects(() => midias.salvar(Buffer.alloc(1)), /não reconhecido/);
-  const alto = await png(1080, 1920);
-  await assert.rejects(() => midias.salvar(alto), /Proporção/);
+  const alto = await midias.salvar(await png(1080, 1920));
+  assert.equal(alto.altura, 1920);
   idsMidia.push(m.id);
   for (let i = 0; i < 2; i++) idsMidia.push((await midias.salvar(await png(1080, 1350))).id);
 });
@@ -301,13 +309,29 @@ await caso('rotinas: token, métricas e backup', async () => {
   const mp = banco.metricasPosts(null);
   assert.equal(mp[0].visualizacoes, 10);
   assert.equal(mp[0].compartilhamentos, 60);
-  const mc = banco.metricasConta(null)[0];
-  assert.equal(mc.seguidores, 1234);
-  assert.equal(mc.alcance, 321);
+  const contas = banco.metricasConta(null);
+  assert.equal(contas[0].seguidores, 1234, 'hoje guarda o total de seguidores');
+  const ontem = contas.find((c) => c.alcance !== null)!;
+  assert.equal(ontem.alcance, 321);
+  assert.equal(ontem.curtidas, 12);
+  assert.equal(contas.length >= 30, true, 'primeira leitura busca os últimos 30 dias');
+  assert.equal(ontem.novos_seguidores, 3);
+  assert.equal(ontem.alcance_nao_seguidores, 121);
+  assert.equal(JSON.parse(ontem.views_por_formato as string).REEL, 250);
+  const horarios = JSON.parse(banco.getConfig('horarios_seguidores')!);
+  assert.equal(horarios.horas[18], 50, '14h na Meta (UTC-7) vira 18h em Fortaleza, média dos dias');
+  assert.equal(JSON.parse(banco.getConfig('demografia')!).seguidores.age['25-34'], 60);
   const r = await rpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'metricas_posts', arguments: {} } });
   assert.equal(r.corpo.result.structuredContent.itens[0].alcance, 20);
-  const met = await fetch(`${base}/metricas`, { headers: { cookie } });
+  const met = await fetch(`${base}/metricas?dias=7&ordem=engajamento`, { headers: { cookie } });
   assert.equal(met.status, 200);
+  const html = await met.text();
+  for (const t of ['Alcance por dia', 'Quem você alcançou', 'Quando seus seguidores estão online', 'Posts do período', 'data-grafico']) assert.ok(html.includes(t), t);
+  const res = await rpc({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'resumo_metricas', arguments: { dias: 30 } } });
+  const resumo = res.corpo.result.structuredContent;
+  assert.ok(resumo.kpis.alcance.valor >= 321);
+  assert.equal(resumo.alcancePublico.naoSeguidores >= 121, true);
+  assert.equal(resumo.posts.length, 1);
   assert.ok(rotinas.backup().endsWith('.sqlite'));
 });
 
@@ -411,6 +435,73 @@ await caso('drive: conectar, listar, importar e arquivar publicados', async () =
   assert.ok(banco.midia(local.id)!.drive_file_id?.startsWith('up'));
   assert.ok(existsSync(midias.caminho(banco.midia(local.id)!.miniatura!)), 'miniatura continua para o painel');
   assert.equal(google.tokens.filter((t) => t === 'refresh_token').length >= 0, true);
+});
+
+await caso('stories: escolher stories no painel, montar imagem 9:16 e publicar como STORIES', async () => {
+  const up = await (await fetch(`${base}/midias`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) })).json();
+  const criar = await fetch(`${base}/posts`, { method: 'POST', headers: { cookie }, redirect: 'manual',
+    body: new URLSearchParams({ csrf, legenda: '', agendado_para: amanha15(), midia_ids: String(up.id), formato: 'story' }) });
+  const id = Number(/\/posts\/(\d+)/.exec(criar.headers.get('location')!)![1]);
+  assert.equal(banco.post(id)!.tipo, 'story');
+  servico.aprovar(id);
+  banco.atualizarPost(id, { agendado_para: new Date(Date.now() - 1000).toISOString() });
+  chamadas.length = 0;
+  assert.equal(await publicador.rodar(), 1);
+  const c = chamadas.find((x) => x.metodo === 'POST' && x.caminho === `${IG}/media`)!;
+  assert.equal(c.params.media_type, 'STORIES');
+  assert.ok(!('caption' in c.params), 'stories não levam legenda');
+  const arquivo = c.params.image_url.split('/midia/')[1];
+  const montada = banco.midiaPorArquivo(arquivo)!;
+  assert.equal(montada.finalidade, 'story');
+  assert.deepEqual([montada.largura, montada.altura], [1080, 1920], 'imagem 4:5 vai sobre o fundo da marca em 9:16');
+  // métricas de stories (lidas enquanto o story está no ar)
+  assert.equal(await rotinas.metricasStories(), 1);
+  const nav = banco.metricasPosts(null).find((r: any) => r.id === id)!;
+  assert.equal(JSON.parse(nav.navegacao as string).TAP_FORWARD, 5);
+  // 2 mídias com formato stories é recusado
+  const a = await midias.salvar(await png(1080, 1350));
+  const b = await midias.salvar(await png(1080, 1350));
+  assert.throws(() => servico.criar({ midia_ids: [a.id, b.id], formato: 'story' }, 'painel'), /Stories leva 1/);
+});
+
+await caso('stories: vídeo vira stories e post do feed se repete nos stories depois de publicado', async () => {
+  const v = await midias.salvar(mp4());
+  const st = servico.criar({ midia_ids: [v.id], formato: 'story', agendado_para: new Date(Date.now() + 3600_000).toISOString() }, 'claude');
+  assert.equal(st.tipo, 'story');
+  const img = await midias.salvar(await png(1080, 1350));
+  const p = servico.criar({ legenda: 'Com stories', midia_ids: [img.id], compartilhar_story: true, agendado_para: new Date(Date.now() + 3600_000).toISOString() }, 'painel');
+  assert.equal(p.compartilhar_story, 1);
+  banco.atualizarPost(p.id, { status: 'aprovado', agendado_para: new Date(Date.now() - 1000).toISOString() });
+  await publicador.rodar();
+  const pub = banco.post(p.id)!;
+  assert.equal(pub.status, 'publicado');
+  assert.ok(pub.story_post_id, 'story criado depois do post');
+  const story = banco.post(pub.story_post_id!)!;
+  assert.equal(story.tipo, 'story');
+  assert.equal(story.status, 'aprovado');
+  assert.equal(story.origem_post_id, p.id);
+  chamadas.length = 0;
+  await publicador.rodar();
+  assert.equal(banco.post(story.id)!.status, 'publicado');
+  assert.equal(chamadas.find((x) => x.metodo === 'POST' && x.caminho === `${IG}/media`)!.params.media_type, 'STORIES');
+  // reels com "também nos stories" usa o mesmo vídeo (link físico, sem cópia)
+  const v2 = await midias.salvar(mp4());
+  const r = servico.criar({ legenda: 'Reels', midia_ids: [v2.id], compartilhar_story: true, agendado_para: new Date(Date.now() + 3600_000).toISOString() }, 'painel');
+  banco.atualizarPost(r.id, { status: 'aprovado', agendado_para: new Date(Date.now() - 1000).toISOString() });
+  await publicador.rodar();
+  const sid = banco.post(r.id)!.story_post_id!;
+  const mv = banco.midiasDoPost(sid)[0];
+  assert.equal(mv.tipo, 'video');
+  assert.ok(existsSync(midias.caminho(mv.arquivo)));
+});
+
+await caso('feed: imagem vertical não passa na aprovação como post', async () => {
+  const alta = await midias.salvar(await png(1080, 1920));
+  const p = servico.criar({ legenda: 'alta', midia_ids: [alta.id], agendado_para: new Date(Date.now() + 3600_000).toISOString() }, 'painel');
+  assert.equal(p.tipo, 'imagem');
+  assert.throws(() => servico.aprovar(p.id), /não cabe no feed/);
+  const editor = await (await fetch(`${base}/posts/${p.id}`, { headers: { cookie } })).text();
+  assert.ok(editor.includes('id="formato-escolha"'));
 });
 
 servidor.close();

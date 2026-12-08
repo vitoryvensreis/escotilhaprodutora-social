@@ -22,6 +22,9 @@
   let capaMidia = estadoInicial.capa || null;
   let quadroMs = estadoInicial.quadroMs;
   let abaCapa = capaMidia ? 'imagem' : 'quadro';
+  let formato = estadoInicial.formato === 'story' ? 'story' : 'feed';
+  const escolhaFormato = el('formato-escolha');
+  const repetirStory = el('repetir-story');
 
   function icone(nome, classe = 'ic') {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -51,10 +54,39 @@
   }
 
   function tipoAtual() {
-    if (!midias.length) return null;
-    if (midias.length === 1) return midias[0].tipo === 'video' ? 'reels' : 'imagem';
+    if (!midias.length) return formato === 'story' ? 'story' : null;
+    if (midias.length === 1) {
+      if (formato === 'story') return 'story';
+      return midias[0].tipo === 'video' ? 'reels' : 'imagem';
+    }
     return 'carrossel';
   }
+
+  // 1 mídia: pergunta se vai para o feed (post ou reels) ou para os stories.
+  function desenharFormato() {
+    const uma = midias.length === 1;
+    escolhaFormato.hidden = !uma;
+    if (uma) {
+      const video = midias[0].tipo === 'video';
+      el('formato-pergunta').textContent = video ? 'Este vídeo vai como reels ou stories?' : 'Esta imagem vai como post ou stories?';
+      escolhaFormato.querySelector('[data-rotulo-feed]').textContent = video ? 'Reels' : 'Post no feed';
+      escolhaFormato.querySelector('[data-detalhe-feed]').textContent = video ? 'Fica no perfil e no feed, com legenda' : 'Fica no perfil, com legenda';
+      escolhaFormato.querySelector('[data-formato="feed"] use').setAttribute('href', `/static/icones.svg#${video ? 'reels' : 'imagem'}`);
+      escolhaFormato.querySelectorAll('[data-formato]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.formato === formato)));
+    }
+    const story = tipoAtual() === 'story';
+    repetirStory.hidden = !midias.length || story;
+    el('campo-legenda').hidden = story;
+    el('contadores').hidden = story;
+    el('aviso-story').hidden = !story;
+    el('previa').classList.toggle('previa--story', story);
+    el('previa-legenda').hidden = story;
+  }
+  escolhaFormato.querySelectorAll('[data-formato]').forEach((b) => b.addEventListener('click', () => {
+    if (!editavel) return;
+    formato = b.dataset.formato;
+    atualizar();
+  }));
 
   // ---------- lista de mídias ----------
   let arrastando = null;
@@ -115,8 +147,8 @@
     const t = tipoAtual();
     tipoDetectado.replaceChildren();
     if (!t) return;
-    const nomes = { imagem: 'Post com 1 imagem', reels: 'Reels', carrossel: `Carrossel com ${midias.length} itens` };
-    const icones = { imagem: 'imagem', reels: 'reels', carrossel: 'carrossel' };
+    const nomes = { imagem: 'Post com 1 imagem', reels: 'Reels', carrossel: `Carrossel com ${midias.length} itens`, story: 'Stories' };
+    const icones = { imagem: 'imagem', reels: 'reels', carrossel: 'carrossel', story: 'story' };
     tipoDetectado.append(icone(icones[t], 'ic ic--p'), document.createTextNode(` ${nomes[t]}`));
     if (midias.length > 10) tipoDetectado.append(document.createTextNode(' (máximo 10)'));
   }
@@ -195,6 +227,7 @@
     desenharMidias();
     rotuloTipo();
     desenharCapa();
+    desenharFormato();
     atualizarPrevia();
   }
 
@@ -297,6 +330,7 @@
   // ---------- salvar ----------
   form.addEventListener('submit', () => {
     el('midia_ids').value = midias.map((m) => m.id).join(',');
+    el('formato').value = tipoAtual() === 'story' ? 'story' : 'feed';
     const reels = tipoAtual() === 'reels';
     el('capa_midia_id').value = reels && capaMidia ? String(capaMidia.id) : '';
     el('thumb_offset_ms').value = reels && quadroMs !== null && quadroMs !== undefined ? String(quadroMs) : '';

@@ -1,6 +1,6 @@
 // Armazena imagens e vídeos dos posts. A Meta baixa os arquivos por link público,
 // então eles ficam em DATA_DIR/midia com nomes longos e aleatórios.
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync, linkSync, copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -10,11 +10,13 @@ import { idAleatorio } from './util.ts';
 const LIMITE_IMAGEM = 8 * 1024 * 1024;     // limite da Meta para imagens
 const LIMITE_VIDEO = 300 * 1024 * 1024;
 
-type SharpFn = (input: Buffer) => {
+type SharpFn = (input: Buffer | { create: { width: number; height: number; channels: 3 | 4; background: string } }) => {
+  composite(c: { input: Buffer; top: number; left: number }[]): ReturnType<SharpFn>;
+  png(): ReturnType<SharpFn>;
   rotate(): ReturnType<SharpFn>;
   flatten(o: { background: string }): ReturnType<SharpFn>;
   jpeg(o: { quality: number; mozjpeg?: boolean }): ReturnType<SharpFn>;
-  resize(o: { width: number; withoutEnlargement?: boolean }): ReturnType<SharpFn>;
+  resize(o: { width?: number; height?: number; fit?: 'inside' | 'cover'; withoutEnlargement?: boolean }): ReturnType<SharpFn>;
   toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }>;
   metadata(): Promise<{ width?: number; height?: number }>;
 };
@@ -110,7 +112,7 @@ export class Midias {
   }
 
   // Salva um arquivo enviado. Imagens viram JPEG (exigência da Meta); vídeos ficam em MP4/MOV.
-  async salvar(buf: Buffer, op: { finalidade?: 'feed' | 'capa'; nomeOriginal?: string | null; driveFileId?: string | null; driveLink?: string | null } = {}): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }> {
+  async salvar(buf: Buffer, op: { finalidade?: 'feed' | 'capa' | 'story'; nomeOriginal?: string | null; driveFileId?: string | null; driveLink?: string | null } = {}): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }> {
     const finalidade = op.finalidade ?? 'feed';
     const extras = { finalidade, nome_original: op.nomeOriginal ?? null, drive_file_id: op.driveFileId ?? null, drive_link: op.driveLink ?? null };
     const tipo = detectarTipo(buf);
@@ -143,17 +145,45 @@ export class Midias {
       altura = d?.altura ?? null;
     }
     if (jpeg.length > LIMITE_IMAGEM) throw new Error('Imagem maior que 8 MB depois de convertida.');
-    if (largura && altura && finalidade === 'feed') {
-      const proporcao = largura / altura;
-      if (proporcao < 0.8 - 0.01 || proporcao > 1.91 + 0.01) {
-        throw new Error(`Proporção ${largura}x${altura} fora do aceito pelo Instagram (entre 4:5 e 1,91:1).`);
-      }
-    }
     const arquivo = `${idAleatorio(24)}.jpg`;
     writeFileSync(this.caminho(arquivo), jpeg);
     const miniatura = sharp ? await this.salvarMiniatura(jpeg) : null;
     const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura, miniatura, ...extras });
     return { id, arquivo, tipo: 'imagem', largura, altura, miniatura };
+  }
+
+  // Outra entrada para o mesmo arquivo (link físico: não ocupa espaço extra).
+  duplicar(m: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }, finalidade: 'feed' | 'story'): number {
+    const ext = m.arquivo.split('.').pop();
+    const arquivo = `${idAleatorio(24)}.${ext}`;
+    try { linkSync(this.caminho(m.arquivo), this.caminho(arquivo)); } catch { copyFileSync(this.caminho(m.arquivo), this.caminho(arquivo)); }
+    return this.banco.criarMidia({ arquivo, tipo: m.tipo, largura: m.largura, altura: m.altura, miniatura: m.miniatura, finalidade });
+  }
+
+  // Monta uma imagem 1080x1920 para os stories: a imagem do post sobre o fundo laranja
+  // da marca, com borda escura e sombra deslocada (mesma linguagem da home).
+  async montarStory(origem: { arquivo: string; largura: number | null; altura: number | null }): Promise<{ id: number; arquivo: string }> {
+    const sharp = await carregarSharp();
+    if (!sharp) throw new Error('Montar a imagem dos stories precisa da biblioteca sharp.');
+    const W = 1080, H = 1920, borda = 8, sombraX = 18, sombraY = 24;
+    const base = readFileSync(this.caminho(origem.arquivo));
+    const ajustada = await sharp(base).resize({ width: 880, height: 1380, fit: 'inside' }).jpeg({ quality: 92 })
+      .toBuffer({ resolveWithObject: true });
+    const w = ajustada.info.width, h = ajustada.info.height;
+    const left = Math.round((W - w) / 2), top = Math.round((H - h) / 2) - 20;
+    const linhas = Array.from({ length: 40 }, (_, i) => `<line x1="${i * 90 - 900}" y1="0" x2="${i * 90 + 300}" y2="${H}" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>`).join('');
+    const fundo = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
+      <rect width="${W}" height="${H}" fill="#ff4a1c"/>${linhas}
+      <rect x="${left - borda + sombraX}" y="${top - borda + sombraY}" width="${w + borda * 2}" height="${h + borda * 2}" rx="22" fill="#1b1210"/>
+      <rect x="${left - borda}" y="${top - borda}" width="${w + borda * 2}" height="${h + borda * 2}" rx="22" fill="#1b1210"/>
+    </svg>`;
+    const r = await sharp(Buffer.from(fundo)).composite([{ input: ajustada.data, top, left }])
+      .flatten({ background: '#ff4a1c' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+    const arquivo = `${idAleatorio(24)}.jpg`;
+    writeFileSync(this.caminho(arquivo), r.data);
+    const miniatura = await this.salvarMiniatura(r.data);
+    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura: W, altura: H, miniatura, finalidade: 'story' });
+    return { id, arquivo };
   }
 
   // Baixa uma mídia de um link público (usado pelo MCP). Bloqueia endereços internos.

@@ -18,7 +18,17 @@ Projeto separado do Deliveryzim (`cardapim`): não acessa o banco nem o código 
 - **Fila** com o que espera aprovação e o botão "Aprovar os próximos 8 dias".
 - **Editor**: arraste as mídias, reordene, escolha do computador ou do Drive. O tipo é detectado sozinho: 1 vídeo vira reels, 1 imagem vira post, 2 ou mais viram carrossel.
 - **Capa do reels**: escolha um quadro do vídeo (vai como `thumb_offset`) ou envie uma imagem de capa (vai como `cover_url`, ideal 1080 x 1920).
-- **Métricas** e **Configurações** (Drive, token da Meta, MCP, horários).
+- **Stories**: com 1 arquivo o editor pergunta "reels ou stories?" (vídeo) ou "post ou stories?" (imagem). Stories não têm legenda; imagem que não é vertical vai sobre o fundo laranja da marca em 1080 x 1920.
+- **Também mostrar nos stories**: em posts do feed, depois de publicar o painel cria e publica um story com a mesma mídia (a API da Meta não deixa usar o adesivo "compartilhar post", então vai a mídia em si; reels usa o mesmo vídeo).
+- **Métricas** com gráficos: totais do período comparados com o anterior (7, 30 ou 90 dias), alcance e visualizações por dia, seguidores, ganhos e perdas, seguidores x não seguidores, visualizações e alcance médio por formato, interações por tipo, horários com mais seguidores online, público (idade, gênero, cidades), ranking de posts e números dos stories.
+- **Configurações** (Drive, token da Meta, MCP, horários).
+- Visual com a identidade da home do Deliveryzim (carvão, laranja, creme, DM Sans e Novecento).
+
+## Métricas coletadas
+
+- Todo dia às 7h: perfil, conta dia a dia (a primeira leitura busca 30 dias; depois relê os 3 últimos, porque a Meta atrasa até 48h), quebras de seguidores, formato e botões, horários online e público. Posts do feed dos últimos 30 dias.
+- De hora em hora: stories no ar (a Meta só guarda números de stories por 24h).
+- Seguidores ganhos/perdidos, horários online e público só aparecem com 100 seguidores ou mais (regra da Meta).
 
 ## Google Drive (biblioteca + arquivo)
 
@@ -124,14 +134,15 @@ Servidor MCP HTTP com cabeçalho:
 | `cancelar_post` | Tira da fila |
 | `horarios_livres` | Horários padrão dos próximos dias sem post |
 | `metricas_posts` | Última leitura das métricas de cada post |
-| `metricas_conta` | Seguidores, alcance, visualizações e cliques no link por dia |
+| `metricas_conta` | Números da conta por dia |
+| `resumo_metricas` | Resumo do período para análise: totais, série, formatos, ranking, horários e público |
 | `status_servico` | Situação do token e contagem por status |
 
 Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
 
 ## Regras do Instagram aplicadas
 
-- Imagens em JPEG, proporção entre 4:5 e 1,91:1 (ideal 1080 x 1350), até 8 MB.
+- Imagens em JPEG, até 8 MB. No feed, proporção entre 4:5 e 1,91:1 (ideal 1080 x 1350), conferida na aprovação. Stories aceitam qualquer imagem (ideal 1080 x 1920) e vídeos de até 60 segundos, sem legenda e sem adesivos (limite da API).
 - Carrossel com 2 a 10 itens; reels com 1 vídeo MP4.
 - Legenda até 2.200 caracteres e 30 hashtags.
 - Limite da Meta: 100 posts pela API a cada 24 horas.
@@ -152,3 +163,7 @@ O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias d
 
 - Login OAuth no MCP (hoje é chave no caminho ou no cabeçalho).
 - `node:sqlite` ainda é marcado como experimental no Node 22; funciona, mas o aviso é suprimido na inicialização.
+
+## Fontes
+
+`public/fonts/`: DM Sans (licença OFL, arquivo junto) e Novecento UltraBold, a mesma fonte da home. A licença da Novecento é a mesma pendência registrada no plano da home: confirmar o uso na web.

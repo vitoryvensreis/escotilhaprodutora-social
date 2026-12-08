@@ -79,7 +79,7 @@ export class Publicador {
       validar(post, midias);
       const containerId = await this.criarConteiner(post, midias);
       this.banco.atualizarPost(post.id, { ig_container_id: containerId });
-      await this.esperarPronto(containerId, post.tipo === 'reels' || midias.some((m) => m.tipo === 'video'));
+      await this.esperarPronto(containerId, midias.some((m) => m.tipo === 'video'));
       const pub = await this.graph.post(`${this.op.igUserId}/media_publish`, { creation_id: containerId });
       let permalink: string | null = null;
       try {
@@ -91,6 +91,7 @@ export class Publicador {
       });
       this.banco.log('sistema', 'publicado', post.id, { ig_media_id: pub.id });
       this.proximaTentativa.delete(post.id);
+      if (post.compartilhar_story && post.tipo !== 'story') await this.agendarStoryDoPost(post, midias);
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -113,6 +114,18 @@ export class Publicador {
     const url = (m: Midia) => this.midias.urlPublica(m.arquivo);
     if (post.tipo === 'imagem') {
       const r = await this.graph.post(`${ig}/media`, { image_url: url(midias[0]), caption: post.legenda });
+      return r.id;
+    }
+    if (post.tipo === 'story') {
+      const m = midias[0];
+      if (m.tipo === 'video') {
+        const r = await this.graph.post(`${ig}/media`, { media_type: 'STORIES', video_url: url(m) });
+        return r.id;
+      }
+      // Imagem fora do formato vertical vai montada sobre o fundo da marca.
+      const proporcao = m.largura && m.altura ? m.largura / m.altura : 0.5625;
+      const imagem = proporcao > 0.5 && proporcao < 0.62 ? m : this.banco.midia((await this.midias.montarStory(m)).id) as Midia;
+      const r = await this.graph.post(`${ig}/media`, { media_type: 'STORIES', image_url: url(imagem) });
       return r.id;
     }
     if (post.tipo === 'reels') {
@@ -140,6 +153,30 @@ export class Publicador {
     return r.id;
   }
 
+  // Depois de publicar no feed: cria um story aprovado com a mesma mídia, para sair logo em seguida.
+  private async agendarStoryDoPost(post: Post, midias: Midia[]): Promise<void> {
+    try {
+      const imagem = midias.find((m) => m.tipo === 'imagem');
+      let midiaId: number;
+      if (post.tipo === 'reels' || !imagem) {
+        const video = midias.find((m) => m.tipo === 'video') as Midia;
+        midiaId = this.midias.duplicar(video, 'story');
+      } else {
+        midiaId = (await this.midias.montarStory(imagem)).id;
+      }
+      const storyId = this.banco.criarPost({
+        tipo: 'story', legenda: '', agendado_para: agoraIso(), status: 'aprovado', criado_por: 'sistema',
+        observacao: `Stories do post #${post.id}`,
+      });
+      this.banco.definirMidiasDoPost(storyId, [midiaId]);
+      this.banco.atualizarPost(storyId, { origem_post_id: post.id });
+      this.banco.atualizarPost(post.id, { story_post_id: storyId });
+      this.banco.log('sistema', 'story_do_post', post.id, { story_post_id: storyId });
+    } catch (e) {
+      this.banco.log('sistema', 'falha_story_do_post', post.id, { msg: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   private async esperarPronto(containerId: string, video: boolean): Promise<void> {
     const limite = Date.now() + (video ? this.op.limiteVideoMs : this.op.limiteImagemMs);
     while (true) {
@@ -160,6 +197,17 @@ export function validar(post: Post, midias: Midia[]): void {
   if (post.legenda.length > 2200) throw new ErroValidacao('Legenda com mais de 2.200 caracteres.');
   const hashtags = (post.legenda.match(/#[\p{L}\p{N}_]+/gu) || []).length;
   if (hashtags > 30) throw new ErroValidacao('Legenda com mais de 30 hashtags.');
+  if (post.tipo === 'story') {
+    if (midias.length !== 1) throw new ErroValidacao('Stories leva exatamente 1 imagem ou 1 vídeo.');
+    return;
+  }
+  for (const m of midias) {
+    if (m.tipo !== 'imagem' || !m.largura || !m.altura) continue;
+    const proporcao = m.largura / m.altura;
+    if (proporcao < 0.8 - 0.01 || proporcao > 1.91 + 0.01) {
+      throw new ErroValidacao(`A imagem ${m.largura}x${m.altura} não cabe no feed (aceita de 4:5 a 1,91:1). Recorte para 1080x1350 ou publique como stories.`);
+    }
+  }
   if (post.tipo === 'imagem') {
     if (midias.length !== 1 || midias[0].tipo !== 'imagem') throw new ErroValidacao('Post de imagem precisa de exatamente 1 imagem.');
   } else if (post.tipo === 'reels') {

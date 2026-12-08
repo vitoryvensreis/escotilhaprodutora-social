@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { agoraIso } from './util.ts';
 
 export type StatusPost = 'rascunho' | 'aguardando_aprovacao' | 'aprovado' | 'publicando' | 'publicado' | 'erro' | 'cancelado';
-export type TipoPost = 'imagem' | 'carrossel' | 'reels';
+export type TipoPost = 'imagem' | 'carrossel' | 'reels' | 'story';
 export type Origem = 'painel' | 'claude' | 'hermes' | 'mcp' | 'sistema';
 
 export type Post = {
@@ -26,6 +26,9 @@ export type Post = {
   publicado_em: string | null;
   capa_midia_id: number | null;
   thumb_offset_ms: number | null;
+  compartilhar_story: number;
+  origem_post_id: number | null;
+  story_post_id: number | null;
 };
 
 export type Midia = {
@@ -37,7 +40,7 @@ export type Midia = {
   largura: number | null;
   altura: number | null;
   criado_em: string;
-  finalidade: 'feed' | 'capa';
+  finalidade: 'feed' | 'capa' | 'story';
   miniatura: string | null;
   drive_file_id: string | null;
   drive_link: string | null;
@@ -112,6 +115,64 @@ const MIGRACOES: string[] = [
   ALTER TABLE midias ADD COLUMN nome_original TEXT;
   ALTER TABLE midias ADD COLUMN local_removido INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX idx_midias_drive ON midias(drive_file_id);`,
+  // v0.3: stories (refaz a tabela de posts para aceitar o tipo novo) e métricas completas.
+  `CREATE TABLE posts_novo (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo TEXT NOT NULL CHECK (tipo IN ('imagem','carrossel','reels','story')),
+    legenda TEXT NOT NULL DEFAULT '',
+    agendado_para TEXT,
+    status TEXT NOT NULL DEFAULT 'aguardando_aprovacao',
+    criado_por TEXT NOT NULL DEFAULT 'painel',
+    ig_container_id TEXT,
+    ig_media_id TEXT,
+    permalink TEXT,
+    erro TEXT,
+    tentativas INTEGER NOT NULL DEFAULT 0,
+    observacao TEXT,
+    criado_em TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL,
+    publicado_em TEXT,
+    capa_midia_id INTEGER,
+    thumb_offset_ms INTEGER,
+    compartilhar_story INTEGER NOT NULL DEFAULT 0,
+    origem_post_id INTEGER,
+    story_post_id INTEGER
+  );
+  INSERT INTO posts_novo (id, tipo, legenda, agendado_para, status, criado_por, ig_container_id, ig_media_id, permalink, erro,
+    tentativas, observacao, criado_em, atualizado_em, publicado_em, capa_midia_id, thumb_offset_ms)
+    SELECT id, tipo, legenda, agendado_para, status, criado_por, ig_container_id, ig_media_id, permalink, erro,
+    tentativas, observacao, criado_em, atualizado_em, publicado_em, capa_midia_id, thumb_offset_ms FROM posts;
+  DROP TABLE posts;
+  ALTER TABLE posts_novo RENAME TO posts;
+  CREATE INDEX idx_posts_status_agenda ON posts(status, agendado_para);
+
+  ALTER TABLE metricas_post ADD COLUMN interacoes INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN reposts INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN seguiram INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN visitas_perfil INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN respostas INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN tempo_medio_ms INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN tempo_total_ms INTEGER;
+  ALTER TABLE metricas_post ADD COLUMN taxa_pulo REAL;
+  ALTER TABLE metricas_post ADD COLUMN navegacao TEXT;
+  ALTER TABLE metricas_post ADD COLUMN atividade_perfil TEXT;
+
+  ALTER TABLE metricas_conta ADD COLUMN contas_engajadas INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN interacoes INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN curtidas INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN comentarios INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN compartilhamentos INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN salvamentos INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN respostas INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN reposts INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN novos_seguidores INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN deixaram_de_seguir INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN saldo_seguidores INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN alcance_seguidores INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN alcance_nao_seguidores INTEGER;
+  ALTER TABLE metricas_conta ADD COLUMN views_por_formato TEXT;
+  ALTER TABLE metricas_conta ADD COLUMN interacoes_por_formato TEXT;
+  ALTER TABLE metricas_conta ADD COLUMN cliques_por_botao TEXT;`,
 ];
 
 export class Banco {
@@ -128,6 +189,17 @@ export class Banco {
     this.db.exec('CREATE TABLE IF NOT EXISTS _migracoes (versao INTEGER PRIMARY KEY, aplicada_em TEXT NOT NULL)');
     const linha = this.db.prepare('SELECT MAX(versao) AS v FROM _migracoes').get() as { v: number | null };
     const atual = linha.v ?? 0;
+    if (atual >= MIGRACOES.length) return;
+    // Refazer tabelas exige as chaves estrangeiras desligadas (fora da transação).
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      this.aplicar(atual);
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  private aplicar(atual: number): void {
     for (let i = atual; i < MIGRACOES.length; i++) {
       this.db.exec('BEGIN');
       try {
@@ -217,7 +289,7 @@ export class Banco {
     return this.db.prepare('SELECT * FROM midias WHERE post_id = ? ORDER BY ordem, id').all(postId) as Midia[];
   }
 
-  criarMidia(dados: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; finalidade?: 'feed' | 'capa'; miniatura?: string | null; drive_file_id?: string | null; drive_link?: string | null; nome_original?: string | null }): number {
+  criarMidia(dados: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; finalidade?: 'feed' | 'capa' | 'story'; miniatura?: string | null; drive_file_id?: string | null; drive_link?: string | null; nome_original?: string | null }): number {
     const r = this.db.prepare(`INSERT INTO midias (arquivo, tipo, largura, altura, criado_em, finalidade, miniatura, drive_file_id, drive_link, nome_original)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(dados.arquivo, dados.tipo, dados.largura, dados.altura, agoraIso(), dados.finalidade ?? 'feed', dados.miniatura ?? null,
@@ -240,27 +312,33 @@ export class Banco {
   }
 
   // ---------- métricas ----------
-  salvarMetricaPost(m: { ig_media_id: string; data: string; visualizacoes: number | null; alcance: number | null; curtidas: number | null; comentarios: number | null; salvamentos: number | null; compartilhamentos: number | null }): void {
-    this.db.prepare(`INSERT INTO metricas_post (ig_media_id, data, visualizacoes, alcance, curtidas, comentarios, salvamentos, compartilhamentos)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(ig_media_id, data) DO UPDATE SET visualizacoes = excluded.visualizacoes, alcance = excluded.alcance,
-        curtidas = excluded.curtidas, comentarios = excluded.comentarios, salvamentos = excluded.salvamentos,
-        compartilhamentos = excluded.compartilhamentos`)
-      .run(m.ig_media_id, m.data, m.visualizacoes, m.alcance, m.curtidas, m.comentarios, m.salvamentos, m.compartilhamentos);
+  private upsert(tabela: string, chaves: string[], dados: Record<string, unknown>): void {
+    const cols = Object.keys(dados).filter((k) => dados[k] !== undefined);
+    const valores = cols.map((k) => {
+      const v = dados[k];
+      if (v === null || typeof v === 'number' || typeof v === 'string') return v;
+      return JSON.stringify(v);
+    }) as (string | number | null)[];
+    const atualizar = cols.filter((c) => !chaves.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ');
+    this.db.prepare(`INSERT INTO ${tabela} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})
+      ON CONFLICT(${chaves.join(', ')}) DO ${atualizar ? `UPDATE SET ${atualizar}` : 'NOTHING'}`).run(...valores);
   }
 
-  salvarMetricaConta(m: { data: string; seguidores: number | null; alcance: number | null; visualizacoes: number | null; cliques_link: number | null }): void {
-    this.db.prepare(`INSERT INTO metricas_conta (data, seguidores, alcance, visualizacoes, cliques_link) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(data) DO UPDATE SET seguidores = excluded.seguidores, alcance = excluded.alcance,
-        visualizacoes = excluded.visualizacoes, cliques_link = excluded.cliques_link`)
-      .run(m.data, m.seguidores, m.alcance, m.visualizacoes, m.cliques_link);
+  salvarMetricaPost(m: { ig_media_id: string; data: string } & Record<string, unknown>): void {
+    this.upsert('metricas_post', ['ig_media_id', 'data'], m);
+  }
+
+  salvarMetricaConta(m: { data: string } & Record<string, unknown>): void {
+    this.upsert('metricas_conta', ['data'], m);
   }
 
   // Última leitura de métricas de cada post publicado, com os dados do post.
   metricasPosts(desdeIso: string | null, limite = 60) {
     return this.db.prepare(`
-      SELECT p.id, p.tipo, p.legenda, p.publicado_em, p.permalink, p.ig_media_id,
-             m.data AS medido_em, m.visualizacoes, m.alcance, m.curtidas, m.comentarios, m.salvamentos, m.compartilhamentos
+      SELECT p.id, p.tipo, p.legenda, p.publicado_em, p.permalink, p.ig_media_id, p.origem_post_id,
+             m.data AS medido_em, m.visualizacoes, m.alcance, m.curtidas, m.comentarios, m.salvamentos, m.compartilhamentos,
+             m.interacoes, m.reposts, m.seguiram, m.visitas_perfil, m.respostas, m.tempo_medio_ms, m.tempo_total_ms,
+             m.taxa_pulo, m.navegacao, m.atividade_perfil
       FROM posts p
       LEFT JOIN metricas_post m ON m.ig_media_id = p.ig_media_id
         AND m.data = (SELECT MAX(data) FROM metricas_post WHERE ig_media_id = p.ig_media_id)
@@ -271,5 +349,10 @@ export class Banco {
   metricasConta(desdeData: string | null) {
     return this.db.prepare('SELECT * FROM metricas_conta WHERE (? IS NULL OR data >= ?) ORDER BY data DESC')
       .all(desdeData, desdeData) as Record<string, unknown>[];
+  }
+
+  metricasContaEntre(de: string, ate: string) {
+    return this.db.prepare('SELECT * FROM metricas_conta WHERE data >= ? AND data <= ? ORDER BY data')
+      .all(de, ate) as Record<string, unknown>[];
   }
 }

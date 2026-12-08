@@ -11,12 +11,14 @@ import type { Rotinas } from '../rotinas.ts';
 import { ErroRegra } from '../servico.ts';
 import { ErroDrive, importarDoDrive, type Drive } from '../drive.ts';
 import { conferirSenha, assinar, iguaisSeguro, deInputLocal, partesNoFuso, idAleatorio } from '../util.ts';
+import { resumoMetricas } from '../analise.ts';
 import { paginaLogin, paginaFila, paginaEditor, paginaMetricas, paginaCalendario, paginaConfiguracoes, type DiaCalendario } from './views.ts';
 
 const PUBLIC_DIR = join(import.meta.dirname, '..', '..', 'public');
 const TIPOS_MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.txt': 'text/plain; charset=utf-8',
 };
 const SESSAO_DIAS = 30;
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -463,6 +465,8 @@ export function criarServidor(d: Deps): Server {
         midia_ids: (f.get('midia_ids') ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0),
         capa_midia_id: Number.isInteger(capa) && capa > 0 ? capa : null,
         thumb_offset_ms: quadro !== null && quadro !== '' && Number.isFinite(Number(quadro)) ? Math.max(0, Math.round(Number(quadro))) : null,
+        formato: f.get('formato') === 'story' ? 'story' as const : 'feed' as const,
+        compartilhar_story: f.get('compartilhar_story') === '1',
       };
     };
 
@@ -521,10 +525,17 @@ export function criarServidor(d: Deps): Server {
     }
 
     if (caminho === '/metricas' && metodo === 'GET') {
+      const dias = [7, 30, 90].includes(Number(url.searchParams.get('dias'))) ? Number(url.searchParams.get('dias')) : 30;
+      const miniDoPost = (id: number) => {
+        const p = banco.post(id);
+        if (!p) return null;
+        const capa = p.capa_midia_id ? banco.midia(p.capa_midia_id) : undefined;
+        const m = capa ?? banco.midiasDoPost(id)[0];
+        return m ? midias.urlMiniatura(m) : null;
+      };
       html(res, 200, paginaMetricas({
-        posts: banco.metricasPosts(null, 100),
-        conta: banco.metricasConta(new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10)),
-        csrf, aviso, erro: erroMsg, fuso: config.fuso, pendentes: pendentes(),
+        r: resumoMetricas(banco, config.fuso, dias, miniDoPost),
+        csrf, aviso, erro: erroMsg, fuso: config.fuso, pendentes: pendentes(), ordem: url.searchParams.get('ordem') ?? 'alcance',
       }));
       return;
     }
@@ -535,6 +546,8 @@ export function criarServidor(d: Deps): Server {
         if (!t.ok) throw new Error(t.mensagem);
         await rotinas.metricasConta();
         const n = await rotinas.metricasPosts();
+        await rotinas.metricasStories();
+        banco.setConfig('ultimas_metricas', rotinas.hojeLocal());
         redirecionar(res, comMensagem('/metricas', 'aviso', `Métricas atualizadas (${n} post(s)).`));
       } catch (e) {
         redirecionar(res, comMensagem('/metricas', 'erro', `Não consegui atualizar: ${(e as Error).message}`));
