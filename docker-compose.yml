@@ -1,0 +1,16 @@
+services:
+  social:
+    build: .
+    container_name: escotilhaprodutora-social
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+    # Só escuta localmente; o proxy reverso (Nginx, Traefik etc.) publica em HTTPS.
+    ports:
+      - "127.0.0.1:3080:3080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

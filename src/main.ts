@@ -1,0 +1,46 @@
+// Ponto de entrada: sobe o servidor e os agendadores.
+import { carregarConfig } from './config.ts';
+import { Banco } from './db.ts';
+import { Midias } from './midias.ts';
+import { Graph } from './graph.ts';
+import { Publicador } from './publicador.ts';
+import { Rotinas } from './rotinas.ts';
+import { Servico } from './servico.ts';
+import { ServidorMcp } from './mcp.ts';
+import { criarServidor } from './web/servidor.ts';
+
+const config = carregarConfig();
+const banco = new Banco(config.dataDir);
+const midias = new Midias(config.dataDir, banco, config.baseUrl);
+const graph = new Graph(config.graphUrl, config.igToken);
+const publicador = new Publicador(banco, midias, graph, { igUserId: config.igUserId, tentativasMax: config.tentativasMax });
+const rotinas = new Rotinas(banco, graph, config.igUserId, config.dataDir, config.fuso);
+const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
+const mcp = new ServidorMcp(servico, midias, banco, config.fuso);
+const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas });
+
+const registrar = (onde: string) => (e: unknown) => console.error(`[${onde}]`, e);
+
+servidor.listen(config.porta, () => {
+  console.log(`escotilhaprodutora-social ouvindo na porta ${config.porta} (${config.baseUrl})`);
+});
+
+await publicador.recuperar().catch(registrar('recuperar'));
+await rotinas.conferirToken().then((r) => console.log(r.mensagem)).catch(registrar('token'));
+
+const tPublicador = setInterval(() => publicador.rodar().catch(registrar('publicador')), config.publicadorIntervaloMs);
+const tRotinas = setInterval(() => rotinas.tick().catch(registrar('rotinas')), 10 * 60_000);
+publicador.rodar().catch(registrar('publicador'));
+rotinas.tick().catch(registrar('rotinas'));
+
+function encerrar(): void {
+  clearInterval(tPublicador);
+  clearInterval(tRotinas);
+  servidor.close(() => {
+    banco.db.close();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 10_000).unref();
+}
+process.on('SIGTERM', encerrar);
+process.on('SIGINT', encerrar);

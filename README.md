@@ -1,0 +1,137 @@
+# escotilhaprodutora-social
+
+Serviço interno da Escotilha Produtora que cuida do Instagram **@deliveryzim**: fila de posts, aprovação, publicação agendada pela API oficial da Meta, métricas e um servidor MCP para o Claude e o Hermes.
+
+Projeto separado do Deliveryzim (`cardapim`): não acessa o banco nem o código do sistema das lojas.
+
+## Como funciona
+
+1. O Claude ou o Hermes (pelo MCP) ou você (pelo painel) cria um post com as mídias e o horário.
+2. Posts criados por IA entram como **Aguardando aprovação**; os do painel entram como **Rascunho**.
+3. Você aprova no painel (um por um ou "Aprovar todos"). Nenhuma ferramenta do MCP aprova ou publica.
+4. A cada minuto o serviço publica os posts aprovados cujo horário chegou.
+5. Todo dia: backup do banco (3h), conferência do token (6h) e leitura das métricas (7h).
+
+Status de um post: `rascunho` → `aguardando_aprovacao` → `aprovado` → `publicando` → `publicado` (ou `erro`, com o motivo, ou `cancelado`).
+
+## Tecnologia
+
+- Node.js 22.18 ou mais novo, TypeScript executado direto pelo Node (sem etapa de build).
+- Banco SQLite nativo do Node (`node:sqlite`), um arquivo em `DATA_DIR`.
+- Servidor HTTP nativo, sem framework. Única dependência: `sharp` (converte PNG/WEBP em JPEG).
+- Painel em HTML renderizado no servidor; CSS e JS em `public/`.
+
+```
+src/
+  main.ts          inicia servidor e agendadores
+  config.ts        variáveis de ambiente
+  db.ts            banco, migrações e consultas
+  midias.ts        armazenamento e conversão de imagens/vídeos
+  graph.ts         cliente da API Graph da Meta
+  publicador.ts    publicação (imagem, carrossel, reels) e validações
+  rotinas.ts       token, métricas e backup diários
+  servico.ts       regras da fila (criar, editar, aprovar, cancelar, horários livres)
+  mcp.ts           servidor MCP (JSON-RPC sobre HTTP)
+  web/servidor.ts  rotas do painel, mídias públicas e /mcp
+  web/views.ts     páginas do painel
+public/            CSS e JS do painel
+test/run.ts        testes com um servidor falso da Meta
+```
+
+## Rodar localmente
+
+```bash
+npm install                 # instala o sharp
+cp .env.example .env        # preencha; para testar, BASE_URL=http://localhost:3080
+node scripts/hash-senha.ts "uma senha forte"   # cole o resultado em PAINEL_SENHA_HASH
+set -a; . ./.env; set +a
+npm start
+npm test                    # testes de ponta a ponta (não chamam a Meta de verdade)
+```
+
+## Deploy na VPS de mensageria
+
+1. Aponte `social.escotilhaprodutora.com` para a VPS (no Cloudflare, com proxy ligado).
+2. Na VPS:
+   ```bash
+   git clone git@github.com:vitoryvensreis/escotilhaprodutora-social.git
+   cd escotilhaprodutora-social
+   cp .env.example .env && nano .env          # token, chaves e senha
+   mkdir -p data && sudo chown 1000:1000 data # o container roda como usuário node (uid 1000)
+   docker compose up -d --build
+   curl -s http://127.0.0.1:3080/health       # {"ok":true}
+   ```
+3. Publique a porta local `127.0.0.1:3080` em HTTPS pelo proxy reverso que já serve o WAHA. Exemplo com Nginx:
+   ```nginx
+   server {
+     server_name social.escotilhaprodutora.com;
+     client_max_body_size 300m;
+     location / {
+       proxy_pass http://127.0.0.1:3080;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_read_timeout 300s;
+     }
+   }
+   ```
+4. Atualizar depois: `git pull && docker compose up -d --build`.
+
+O link `BASE_URL/midia/...` precisa abrir de fora (a Meta baixa as imagens por ele). Se o Cloudflare tiver alguma regra de bloqueio de bots, libere o caminho `/midia/`.
+
+## Conectar o Claude
+
+Nas configurações do Claude, adicione um conector personalizado com o endereço:
+
+```
+https://social.escotilhaprodutora.com/mcp/SEU_MCP_TOKEN?origem=claude
+```
+
+O token no caminho funciona como senha do conector. Trate esse endereço como segredo.
+
+## Conectar o Hermes
+
+Servidor MCP HTTP com cabeçalho:
+
+- URL: `https://social.escotilhaprodutora.com/mcp?origem=hermes`
+- Cabeçalho: `Authorization: Bearer SEU_MCP_TOKEN`
+
+## Ferramentas do MCP
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `listar_posts` | Lista a fila por status e período |
+| `obter_post` | Detalhes de um post |
+| `enviar_midia` | Recebe imagem/vídeo por link público ou base64 e devolve o id |
+| `criar_post` | Cria post (entra como aguardando aprovação) |
+| `editar_post` | Altera post não publicado; se estava aprovado, volta para aprovação |
+| `cancelar_post` | Tira da fila |
+| `horarios_livres` | Horários padrão dos próximos dias sem post |
+| `metricas_posts` | Última leitura das métricas de cada post |
+| `metricas_conta` | Seguidores, alcance, visualizações e cliques no link por dia |
+| `status_servico` | Situação do token e contagem por status |
+
+Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
+
+## Regras do Instagram aplicadas
+
+- Imagens em JPEG, proporção entre 4:5 e 1,91:1 (ideal 1080 x 1350), até 8 MB.
+- Carrossel com 2 a 10 itens; reels com 1 vídeo MP4.
+- Legenda até 2.200 caracteres e 30 hashtags.
+- Limite da Meta: 100 posts pela API a cada 24 horas.
+
+## Segurança
+
+- Token da Meta, senha do painel e chave do MCP ficam só no `.env` do servidor.
+- O token vai sempre no cabeçalho `Authorization` das chamadas à Meta, nunca na URL.
+- Painel com senha (scrypt), sessão assinada, cookie `HttpOnly`/`SameSite=Strict`, CSRF e limite de tentativas de login.
+- `enviar_midia` por link bloqueia endereços internos da rede.
+- Registro de todas as ações na tabela `log_acoes`.
+
+## Backup
+
+O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias ficam em `data/midia/`. Para guardar fora da VPS, copie a pasta `data/` inteira.
+
+## Pendências conhecidas
+
+- Login OAuth no MCP (hoje é chave no caminho ou no cabeçalho).
+- `node:sqlite` ainda é marcado como experimental no Node 22; funciona, mas o aviso é suprimido na inicialização.

@@ -1,0 +1,159 @@
+// Armazena imagens e vídeos dos posts. A Meta baixa os arquivos por link público,
+// então eles ficam em DATA_DIR/midia com nomes longos e aleatórios.
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import type { Banco } from './db.ts';
+import { idAleatorio } from './util.ts';
+
+const LIMITE_IMAGEM = 8 * 1024 * 1024;     // limite da Meta para imagens
+const LIMITE_VIDEO = 300 * 1024 * 1024;
+
+type SharpFn = (input: Buffer) => {
+  rotate(): ReturnType<SharpFn>;
+  flatten(o: { background: string }): ReturnType<SharpFn>;
+  jpeg(o: { quality: number; mozjpeg?: boolean }): ReturnType<SharpFn>;
+  toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }>;
+  metadata(): Promise<{ width?: number; height?: number }>;
+};
+
+let sharpCache: SharpFn | null | undefined;
+async function carregarSharp(): Promise<SharpFn | null> {
+  if (sharpCache !== undefined) return sharpCache;
+  try {
+    const mod = await import('sharp');
+    sharpCache = (mod.default ?? mod) as unknown as SharpFn;
+  } catch {
+    sharpCache = null;
+  }
+  return sharpCache;
+}
+
+export function detectarTipo(buf: Buffer): 'jpeg' | 'png' | 'webp' | 'mp4' | 'mov' | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpeg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+  if (buf.toString('ascii', 4, 8) === 'ftyp') {
+    const marca = buf.toString('ascii', 8, 12);
+    return marca.startsWith('qt') ? 'mov' : 'mp4';
+  }
+  return null;
+}
+
+// Lê largura e altura de um JPEG sem dependências (marcadores SOF).
+export function dimensoesJpeg(buf: Buffer): { largura: number; altura: number } | null {
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) { i++; continue; }
+    const marcador = buf[i + 1];
+    const tamanho = buf.readUInt16BE(i + 2);
+    if (marcador >= 0xc0 && marcador <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marcador)) {
+      return { altura: buf.readUInt16BE(i + 5), largura: buf.readUInt16BE(i + 7) };
+    }
+    i += 2 + tamanho;
+  }
+  return null;
+}
+
+export class Midias {
+  dir: string;
+  banco: Banco;
+  baseUrl: string;
+
+  constructor(dataDir: string, banco: Banco, baseUrl: string) {
+    this.dir = join(dataDir, 'midia');
+    this.banco = banco;
+    this.baseUrl = baseUrl;
+    mkdirSync(this.dir, { recursive: true });
+  }
+
+  caminho(arquivo: string): string {
+    return join(this.dir, arquivo);
+  }
+
+  urlPublica(arquivo: string): string {
+    return `${this.baseUrl}/midia/${arquivo}`;
+  }
+
+  existe(arquivo: string): boolean {
+    return /^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo) && existsSync(this.caminho(arquivo));
+  }
+
+  // Salva um arquivo enviado. Imagens viram JPEG (exigência da Meta); vídeos ficam em MP4/MOV.
+  async salvar(buf: Buffer): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null }> {
+    const tipo = detectarTipo(buf);
+    if (!tipo) throw new Error('Formato não reconhecido. Envie JPEG, PNG, WEBP ou MP4.');
+
+    if (tipo === 'mp4' || tipo === 'mov') {
+      if (buf.length > LIMITE_VIDEO) throw new Error('Vídeo maior que 300 MB.');
+      const arquivo = `${idAleatorio(24)}.mp4`;
+      writeFileSync(this.caminho(arquivo), buf);
+      const id = this.banco.criarMidia({ arquivo, tipo: 'video', largura: null, altura: null });
+      return { id, arquivo, tipo: 'video', largura: null, altura: null };
+    }
+
+    let jpeg = buf;
+    let largura: number | null = null;
+    let altura: number | null = null;
+    const sharp = await carregarSharp();
+    if (sharp) {
+      const r = await sharp(buf).rotate().flatten({ background: '#ffffff' }).jpeg({ quality: 92, mozjpeg: true })
+        .toBuffer({ resolveWithObject: true });
+      jpeg = r.data;
+      largura = r.info.width;
+      altura = r.info.height;
+    } else if (tipo !== 'jpeg') {
+      throw new Error('Para aceitar PNG ou WEBP o servidor precisa da biblioteca sharp. Envie JPEG ou instale o sharp.');
+    } else {
+      const d = dimensoesJpeg(buf);
+      largura = d?.largura ?? null;
+      altura = d?.altura ?? null;
+    }
+    if (jpeg.length > LIMITE_IMAGEM) throw new Error('Imagem maior que 8 MB depois de convertida.');
+    if (largura && altura) {
+      const proporcao = largura / altura;
+      if (proporcao < 0.8 - 0.01 || proporcao > 1.91 + 0.01) {
+        throw new Error(`Proporção ${largura}x${altura} fora do aceito pelo Instagram (entre 4:5 e 1,91:1).`);
+      }
+    }
+    const arquivo = `${idAleatorio(24)}.jpg`;
+    writeFileSync(this.caminho(arquivo), jpeg);
+    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura });
+    return { id, arquivo, tipo: 'imagem', largura, altura };
+  }
+
+  // Baixa uma mídia de um link público (usado pelo MCP). Bloqueia endereços internos.
+  async baixar(url: string): Promise<Buffer> {
+    let u: URL;
+    try { u = new URL(url); } catch { throw new Error('Link inválido.'); }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('Use um link http ou https.');
+    await bloquearEnderecoInterno(u.hostname);
+    const resp = await fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+    if (!resp.ok) throw new Error(`Não consegui baixar o arquivo (HTTP ${resp.status}).`);
+    const tamanho = Number(resp.headers.get('content-length') || 0);
+    if (tamanho > LIMITE_VIDEO) throw new Error('Arquivo maior que 300 MB.');
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.length > LIMITE_VIDEO) throw new Error('Arquivo maior que 300 MB.');
+    return buf;
+  }
+}
+
+function ipInterno(ip: string): boolean {
+  if (isIP(ip) === 6) {
+    const v = ip.toLowerCase();
+    if (v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80')) return true;
+    const m = /::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
+    return m ? ipInterno(m[1]) : false;
+  }
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+
+async function bloquearEnderecoInterno(host: string): Promise<void> {
+  if (process.env.PERMITIR_URL_INTERNA === '1') return; // só para testes locais
+  const enderecos = isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
+  if (enderecos.some((e) => ipInterno(e.address))) throw new Error('Link aponta para um endereço interno.');
+}

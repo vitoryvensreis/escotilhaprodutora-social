@@ -1,0 +1,240 @@
+// Servidor MCP (Streamable HTTP, respostas em JSON) para o Claude e o Hermes.
+// Nenhuma ferramenta aprova ou publica: tudo que a IA cria espera a aprovação no painel.
+import type { Origem } from './db.ts';
+import type { Servico } from './servico.ts';
+import type { Midias } from './midias.ts';
+import type { Banco } from './db.ts';
+import { ErroRegra } from './servico.ts';
+import { deInputLocal, formatarDataLocal } from './util.ts';
+
+const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+
+type Ferramenta = {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  executar: (args: any, origem: Origem) => Promise<unknown>;
+};
+
+export class ServidorMcp {
+  servico: Servico;
+  midias: Midias;
+  banco: Banco;
+  fuso: string;
+  ferramentas: Ferramenta[];
+
+  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string) {
+    this.servico = servico;
+    this.midias = midias;
+    this.banco = banco;
+    this.fuso = fuso;
+    this.ferramentas = this.definirFerramentas();
+  }
+
+  // Aceita "2026-12-14T15:00" (hora local do fuso) ou ISO com fuso/Z.
+  private data(valor: unknown): string | null {
+    if (valor === null || valor === undefined || valor === '') return null;
+    const s = String(valor);
+    if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) {
+      const d = new Date(s);
+      if (Number.isNaN(d.getTime())) throw new ErroRegra(`Data inválida: ${s}`);
+      return d.toISOString();
+    }
+    const iso = deInputLocal(s, this.fuso);
+    if (!iso) throw new ErroRegra(`Data inválida: ${s}. Use AAAA-MM-DDTHH:MM.`);
+    return iso;
+  }
+
+  private resumo(p: any) {
+    return {
+      id: p.id, tipo: p.tipo, status: p.status, criado_por: p.criado_por,
+      agendado_para: p.agendado_para, agendado_local: formatarDataLocal(p.agendado_para, this.fuso),
+      legenda: p.legenda, observacao: p.observacao, erro: p.erro, permalink: p.permalink,
+      midias: (p.midias ?? []).map((m: any) => ({ id: m.id, tipo: m.tipo, url: m.url, largura: m.largura, altura: m.altura })),
+    };
+  }
+
+  private definirFerramentas(): Ferramenta[] {
+    const idSchema = { type: 'integer', description: 'ID do post' };
+    const dataSchema = { type: 'string', description: 'Data e hora no fuso de Fortaleza, formato AAAA-MM-DDTHH:MM (ou ISO com fuso).' };
+    return [
+      {
+        name: 'listar_posts',
+        description: 'Lista os posts da fila do Instagram @deliveryzim, com status, data, legenda e links das mídias.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            status: { type: 'array', items: { type: 'string', enum: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro', 'cancelado'] }, description: 'Filtra por status. Padrão: todos menos cancelado.' },
+            dias: { type: 'integer', description: 'Janela a partir de hoje (padrão 30). Use negativo para olhar para trás.' },
+          },
+        },
+        executar: async (a) => {
+          const status = a.status?.length ? a.status : ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'];
+          const dias = Number.isFinite(a.dias) ? a.dias : 30;
+          const agora = Date.now();
+          const [de, ate] = dias >= 0
+            ? [new Date(agora - 86400_000).toISOString(), new Date(agora + dias * 86400_000).toISOString()]
+            : [new Date(agora + dias * 86400_000).toISOString(), new Date(agora + 86400_000).toISOString()];
+          return this.banco.listarPosts({ status, de, ate }).map((p) => this.resumo(this.servico.completo(p)));
+        },
+      },
+      {
+        name: 'obter_post',
+        description: 'Mostra um post da fila com todos os detalhes.',
+        inputSchema: { type: 'object', properties: { id: idSchema }, required: ['id'] },
+        executar: async (a) => this.resumo(this.servico.obter(a.id)),
+      },
+      {
+        name: 'enviar_midia',
+        description: 'Envia uma imagem (JPEG, PNG ou WEBP, proporção entre 4:5 e 1,91:1; ideal 1080x1350) ou vídeo MP4 por link público ou base64. Devolve o id da mídia para usar em criar_post.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Link público http(s) do arquivo.' },
+            base64: { type: 'string', description: 'Conteúdo do arquivo em base64 (alternativa ao link).' },
+          },
+        },
+        executar: async (a) => {
+          let buf: Buffer;
+          if (a.url) buf = await this.midias.baixar(String(a.url));
+          else if (a.base64) buf = Buffer.from(String(a.base64).replace(/^data:[^,]+,/, ''), 'base64');
+          else throw new ErroRegra('Informe url ou base64.');
+          const m = await this.midias.salvar(buf);
+          return { id: m.id, tipo: m.tipo, url: this.midias.urlPublica(m.arquivo), largura: m.largura, altura: m.altura };
+        },
+      },
+      {
+        name: 'criar_post',
+        description: 'Cria um post na fila. Ele entra como "aguardando_aprovacao" e só é publicado depois que o Vitor aprovar no painel.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            tipo: { type: 'string', enum: ['imagem', 'carrossel', 'reels'] },
+            legenda: { type: 'string', description: 'Legenda completa com hashtags (máx. 2.200 caracteres, 30 hashtags).' },
+            agendado_para: dataSchema,
+            midia_ids: { type: 'array', items: { type: 'integer' }, description: 'IDs devolvidos por enviar_midia, na ordem do carrossel.' },
+            observacao: { type: 'string', description: 'Nota para quem aprova (tema, objetivo, fonte).' },
+          },
+          required: ['tipo', 'legenda', 'midia_ids'],
+        },
+        executar: async (a, origem) => this.resumo(this.servico.criar({
+          tipo: a.tipo, legenda: a.legenda, agendado_para: this.data(a.agendado_para),
+          midia_ids: a.midia_ids ?? [], observacao: a.observacao ?? null,
+        }, origem)),
+      },
+      {
+        name: 'editar_post',
+        description: 'Altera um post ainda não publicado. Se ele já estava aprovado, volta para aprovação.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: idSchema,
+            tipo: { type: 'string', enum: ['imagem', 'carrossel', 'reels'] },
+            legenda: { type: 'string' },
+            agendado_para: dataSchema,
+            midia_ids: { type: 'array', items: { type: 'integer' } },
+            observacao: { type: 'string' },
+          },
+          required: ['id'],
+        },
+        executar: async (a, origem) => {
+          const dados: Record<string, unknown> = {};
+          for (const k of ['tipo', 'legenda', 'midia_ids', 'observacao']) if (a[k] !== undefined) dados[k] = a[k];
+          if (a.agendado_para !== undefined) dados.agendado_para = this.data(a.agendado_para);
+          return this.resumo(this.servico.editar(a.id, dados, origem));
+        },
+      },
+      {
+        name: 'cancelar_post',
+        description: 'Tira um post da fila (não apaga posts já publicados no Instagram).',
+        inputSchema: { type: 'object', properties: { id: idSchema }, required: ['id'] },
+        executar: async (a, origem) => this.resumo(this.servico.cancelar(a.id, origem)),
+      },
+      {
+        name: 'horarios_livres',
+        description: 'Horários padrão de postagem dos próximos dias que ainda não têm post.',
+        inputSchema: { type: 'object', properties: { dias: { type: 'integer', description: 'Quantos dias à frente (padrão 7).' } } },
+        executar: async (a) => this.servico.horariosLivres(Number.isFinite(a.dias) ? a.dias : 7)
+          .map((iso) => ({ agendado_para: iso, local: formatarDataLocal(iso, this.fuso) })),
+      },
+      {
+        name: 'metricas_posts',
+        description: 'Última leitura das métricas de cada post publicado (visualizações, alcance, curtidas, comentários, salvamentos, compartilhamentos).',
+        inputSchema: { type: 'object', properties: { dias: { type: 'integer', description: 'Posts publicados nos últimos N dias (padrão 30).' } } },
+        executar: async (a) => {
+          const dias = Number.isFinite(a.dias) ? a.dias : 30;
+          return this.banco.metricasPosts(new Date(Date.now() - dias * 86400_000).toISOString())
+            .map((r: any) => ({ ...r, legenda: String(r.legenda ?? '').slice(0, 140) }));
+        },
+      },
+      {
+        name: 'metricas_conta',
+        description: 'Seguidores, alcance, visualizações e cliques no link da bio por dia.',
+        inputSchema: { type: 'object', properties: { dias: { type: 'integer', description: 'Últimos N dias (padrão 30).' } } },
+        executar: async (a) => {
+          const dias = Number.isFinite(a.dias) ? a.dias : 30;
+          return this.banco.metricasConta(new Date(Date.now() - dias * 86400_000).toISOString().slice(0, 10));
+        },
+      },
+      {
+        name: 'status_servico',
+        description: 'Situação do serviço: token da Meta e contagem de posts por status.',
+        inputSchema: { type: 'object', properties: {} },
+        executar: async () => {
+          const contagem = this.banco.db.prepare('SELECT status, COUNT(*) AS total FROM posts GROUP BY status').all();
+          return {
+            token_status: this.banco.getConfig('token_status') ?? 'ainda não conferido',
+            token_conferido_em: this.banco.getConfig('token_conferido_em'),
+            token_erro: this.banco.getConfig('token_erro'),
+            posts: contagem,
+          };
+        },
+      },
+    ];
+  }
+
+  // Processa uma mensagem JSON-RPC (ou um lote). Devolve null para notificações.
+  async processar(msg: any, origem: Origem): Promise<any | null> {
+    if (Array.isArray(msg)) {
+      const r = (await Promise.all(msg.map((m) => this.processar(m, origem)))).filter((x) => x !== null);
+      return r.length ? r : null;
+    }
+    if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+      return { jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32600, message: 'Requisição inválida' } };
+    }
+    const id = msg.id;
+    const ehNotificacao = id === undefined || id === null;
+    const ok = (result: unknown) => (ehNotificacao ? null : { jsonrpc: '2.0', id, result });
+    const erro = (code: number, message: string) => (ehNotificacao ? null : { jsonrpc: '2.0', id, error: { code, message } });
+
+    switch (msg.method) {
+      case 'initialize': {
+        const pedida = msg.params?.protocolVersion;
+        return ok({
+          protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: 'escotilhaprodutora-social', version: '0.1.0' },
+          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia para cada imagem, depois criar_post com os ids e um horário de horarios_livres. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
+        });
+      }
+      case 'ping':
+        return ok({});
+      case 'tools/list':
+        return ok({ tools: this.ferramentas.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      case 'tools/call': {
+        const f = this.ferramentas.find((t) => t.name === msg.params?.name);
+        if (!f) return erro(-32602, `Ferramenta desconhecida: ${msg.params?.name}`);
+        try {
+          const resultado = await f.executar(msg.params?.arguments ?? {}, origem);
+          return ok({ content: [{ type: 'text', text: JSON.stringify(resultado, null, 2) }], structuredContent: Array.isArray(resultado) ? { itens: resultado } : resultado });
+        } catch (e) {
+          const texto = e instanceof Error ? e.message : String(e);
+          return ok({ content: [{ type: 'text', text: texto }], isError: true });
+        }
+      }
+      default:
+        if (msg.method.startsWith('notifications/')) return null;
+        return erro(-32601, `Método não suportado: ${msg.method}`);
+    }
+  }
+}

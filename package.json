@@ -1,0 +1,18 @@
+{
+  "name": "escotilhaprodutora-social",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fila, aprovação, publicação e métricas do Instagram da Escotilha Produtora, com servidor MCP embutido.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "node --disable-warning=ExperimentalWarning test/run.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "optionalDependencies": {
+    "sharp": "^0.34.0"
+  }
+}
