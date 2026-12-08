@@ -15,8 +15,11 @@ COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
 
-RUN mkdir -p /data && chown node:node /data
-USER node
+# Usuário próprio (uid 10001): não coincide com o primeiro usuário da VPS (uid 1000),
+# então outros programas do servidor (ex.: o Hermes) não leem o banco nem mexem no processo.
+RUN groupadd -g 10001 social && useradd -u 10001 -g social -M -s /usr/sbin/nologin social \
+  && mkdir -p /data && chown social:social /data
+USER social
 VOLUME ["/data"]
 EXPOSE 3080
 

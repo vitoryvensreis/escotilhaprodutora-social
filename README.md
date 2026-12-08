@@ -178,3 +178,9 @@ chown -R hermes:hermes /home/hermes/.hermes/skills
 ```
 
 O Hermes conecta no MCP com `?origem=hermes` e só cria posts "aguardando aprovação".
+
+O container roda com o uid 10001 (desde a v0.3.1). Ao atualizar de uma versão anterior, antes do `docker compose up -d --build`:
+
+```bash
+chown -R 10001:10001 /opt/escotilhaprodutora-social/data && chmod 700 /opt/escotilhaprodutora-social/data
+```
