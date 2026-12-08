@@ -167,3 +167,14 @@ O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias d
 ## Fontes
 
 `public/fonts/`: DM Sans (licença OFL, arquivo junto) e Novecento UltraBold, a mesma fonte da home. A licença da Novecento é a mesma pendência registrada no plano da home: confirmar o uso na web.
+
+## Hermes (agente na mesma VPS)
+
+As skills ficam em `hermes/skills/` (marca, pauta semanal e relatório semanal). Para instalar ou atualizar no usuário `hermes`:
+
+```bash
+cp -r /opt/escotilhaprodutora-social/hermes/skills/* /home/hermes/.hermes/skills/
+chown -R hermes:hermes /home/hermes/.hermes/skills
+```
+
+O Hermes conecta no MCP com `?origem=hermes` e só cria posts "aguardando aprovação".

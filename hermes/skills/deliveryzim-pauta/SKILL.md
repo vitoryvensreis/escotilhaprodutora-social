@@ -1,0 +1,39 @@
+---
+name: deliveryzim-pauta
+description: Monta a pauta da semana seguinte do @deliveryzim e deixa os posts aguardando aprovação no painel Social. Use toda sexta ou quando pedirem "pauta da semana".
+version: 1.0.0
+author: Escotilha Produtora
+metadata:
+  hermes:
+    tags: [instagram, deliveryzim, pauta]
+    related_skills: [deliveryzim-marca]
+---
+# Pauta semanal do @deliveryzim
+
+Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel começam com `mcp_social_`.
+
+## Regras fixas
+- Você **não aprova nem publica**. Tudo o que criar fica "aguardando aprovação"; quem aprova é o Vitor, no painel (https://social.escotilhaprodutora.com).
+- Nunca apague nem cancele post que você não criou nesta mesma execução.
+- Não repita tema usado nas últimas 6 semanas.
+- Se algo falhar (ferramenta fora do ar, sem mídia), não invente: registre no relatório final.
+
+## Passo a passo
+1. `status_servico`: confira se o token está válido. Se não estiver, pare e avise no relatório.
+2. `listar_posts` duas vezes: `dias: 14` (o que vem pela frente) e `dias: -45` com status `publicado` (o que já saiu): veja o que já está agendado e quais temas já foram usados (legenda + `observacao`). Conte os dias da semana seguinte (segunda a domingo) que ainda não têm post.
+3. `resumo_metricas` com `dias: 30`: anote o formato com mais alcance médio e engajamento, os 3 melhores posts e os melhores horários. Use isso para escolher formato e horário.
+4. Escolha um tema por dia livre (máximo 7), preferindo carrossel, alternando assuntos (operação, delivery, salão, dinheiro, dúvidas). Use a lista de ideias da skill de marca e o que as métricas mostraram.
+5. Mídia: `listar_drive` na pasta da biblioteca. Para cada tema, procure arte pronta e não usada (nome da pasta/arquivo ajuda). Se houver, `importar_drive` com os ids na ordem dos slides.
+6. Para cada tema **com mídia**: `horarios_livres` e `criar_post` com:
+   - `midia_ids` na ordem;
+   - `legenda` seguindo a fórmula da skill de marca;
+   - `agendado_para` na vaga livre (dias úteis 15h, fim de semana 10h, ajustando pelos melhores horários das métricas);
+   - `observacao`: "Pauta Hermes semana DD/MM: <tema em poucas palavras> — motivo: <por que este tema>";
+   - `compartilhar_story: true` nos carrosséis principais.
+7. Para cada tema **sem mídia**: não crie post. Escreva um briefing de arte (título de cada slide, texto curto, qual tela real do sistema mostrar) para o Vitor ou o Claude produzirem.
+
+## Relatório final (curto, para o WhatsApp)
+- "Pauta da semana DD a DD/MM pronta: X posts aguardando aprovação." com dia, horário, formato e tema de cada um.
+- Briefings de arte que faltam (um por linha, com o título da capa).
+- 1 frase sobre o que as métricas indicaram.
+- Link: https://social.escotilhaprodutora.com/fila
