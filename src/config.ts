@@ -21,6 +21,8 @@ export type Config = {
   horariosPadrao: string[];
   publicadorIntervaloMs: number;
   tentativasMax: number;
+  googleClientId: string | null;
+  googleClientSecret: string | null;
 };
 
 export function carregarConfig(): Config {
@@ -41,5 +43,7 @@ export function carregarConfig(): Config {
       .split(',').map((s) => s.trim()).filter(Boolean),
     publicadorIntervaloMs: Number(process.env.PUBLICADOR_INTERVALO_MS || 60_000),
     tentativasMax: Number(process.env.TENTATIVAS_MAX || 3),
+    googleClientId: process.env.GOOGLE_CLIENT_ID || null,
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || null,
   };
 }

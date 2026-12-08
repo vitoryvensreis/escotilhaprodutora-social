@@ -24,6 +24,8 @@ export type Post = {
   criado_em: string;
   atualizado_em: string;
   publicado_em: string | null;
+  capa_midia_id: number | null;
+  thumb_offset_ms: number | null;
 };
 
 export type Midia = {
@@ -35,6 +37,12 @@ export type Midia = {
   largura: number | null;
   altura: number | null;
   criado_em: string;
+  finalidade: 'feed' | 'capa';
+  miniatura: string | null;
+  drive_file_id: string | null;
+  drive_link: string | null;
+  nome_original: string | null;
+  local_removido: number;
 };
 
 const MIGRACOES: string[] = [
@@ -95,6 +103,15 @@ const MIGRACOES: string[] = [
     post_id INTEGER,
     detalhes TEXT
   );`,
+  `ALTER TABLE posts ADD COLUMN capa_midia_id INTEGER;
+  ALTER TABLE posts ADD COLUMN thumb_offset_ms INTEGER;
+  ALTER TABLE midias ADD COLUMN finalidade TEXT NOT NULL DEFAULT 'feed';
+  ALTER TABLE midias ADD COLUMN miniatura TEXT;
+  ALTER TABLE midias ADD COLUMN drive_file_id TEXT;
+  ALTER TABLE midias ADD COLUMN drive_link TEXT;
+  ALTER TABLE midias ADD COLUMN nome_original TEXT;
+  ALTER TABLE midias ADD COLUMN local_removido INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX idx_midias_drive ON midias(drive_file_id);`,
 ];
 
 export class Banco {
@@ -200,10 +217,19 @@ export class Banco {
     return this.db.prepare('SELECT * FROM midias WHERE post_id = ? ORDER BY ordem, id').all(postId) as Midia[];
   }
 
-  criarMidia(dados: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null }): number {
-    const r = this.db.prepare('INSERT INTO midias (arquivo, tipo, largura, altura, criado_em) VALUES (?, ?, ?, ?, ?)')
-      .run(dados.arquivo, dados.tipo, dados.largura, dados.altura, agoraIso());
+  criarMidia(dados: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; finalidade?: 'feed' | 'capa'; miniatura?: string | null; drive_file_id?: string | null; drive_link?: string | null; nome_original?: string | null }): number {
+    const r = this.db.prepare(`INSERT INTO midias (arquivo, tipo, largura, altura, criado_em, finalidade, miniatura, drive_file_id, drive_link, nome_original)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(dados.arquivo, dados.tipo, dados.largura, dados.altura, agoraIso(), dados.finalidade ?? 'feed', dados.miniatura ?? null,
+        dados.drive_file_id ?? null, dados.drive_link ?? null, dados.nome_original ?? null);
     return Number(r.lastInsertRowid);
+  }
+
+  atualizarMidia(id: number, campos: Partial<Omit<Midia, 'id' | 'criado_em'>>): void {
+    const chaves = Object.keys(campos) as (keyof typeof campos)[];
+    if (!chaves.length) return;
+    const valores = chaves.map((k) => (campos[k] ?? null) as string | number | null);
+    this.db.prepare(`UPDATE midias SET ${chaves.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...valores, id);
   }
 
   // Define as mídias de um post na ordem dada (as que saírem ficam soltas).

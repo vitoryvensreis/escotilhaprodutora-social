@@ -8,6 +8,7 @@ import { Rotinas } from './rotinas.ts';
 import { Servico } from './servico.ts';
 import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
+import { Drive, arquivarPublicados } from './drive.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
@@ -16,8 +17,13 @@ const graph = new Graph(config.graphUrl, config.igToken);
 const publicador = new Publicador(banco, midias, graph, { igUserId: config.igUserId, tentativasMax: config.tentativasMax });
 const rotinas = new Rotinas(banco, graph, config.igUserId, config.dataDir, config.fuso);
 const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
-const mcp = new ServidorMcp(servico, midias, banco, config.fuso);
-const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas });
+const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: config.googleClientSecret, baseUrl: config.baseUrl, segredo: config.segredoSessao });
+const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive);
+const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
+
+// 4h: guarda no Drive o que foi publicado há mais de um dia e libera espaço na VPS.
+rotinas.adicionar('ultimo_arquivo_drive', 4, () => arquivarPublicados(drive, midias, banco, config.fuso));
+rotinas.adicionar('ultima_limpeza_soltas', 4, () => rotinas.limparSoltas((a) => midias.removerLocal(a)));
 
 const registrar = (onde: string) => (e: unknown) => console.error(`[${onde}]`, e);
 

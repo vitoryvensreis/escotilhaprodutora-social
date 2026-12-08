@@ -13,6 +13,7 @@ export class Rotinas {
   igUserId: string;
   dataDir: string;
   fuso: string;
+  extras: { chave: string; hora: number; fn: () => Promise<unknown> | unknown }[] = [];
 
   constructor(banco: Banco, graph: Graph, igUserId: string, dataDir: string, fuso: string) {
     this.banco = banco;
@@ -124,6 +125,26 @@ export class Rotinas {
     return destino;
   }
 
+  // Rotina diária extra (ex.: arquivar no Drive).
+  adicionar(chave: string, hora: number, fn: () => Promise<unknown> | unknown): void {
+    this.extras.push({ chave, hora, fn });
+  }
+
+  // Mídias enviadas e nunca usadas em post, com mais de 7 dias: apaga da VPS.
+  limparSoltas(apagar: (arquivo: string) => void): number {
+    const limite = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const soltas = this.banco.db.prepare(`
+      SELECT m.id, m.arquivo, m.miniatura FROM midias m
+      WHERE m.post_id IS NULL AND m.local_removido = 0 AND m.criado_em < ?
+        AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.capa_midia_id = m.id)`).all(limite) as { id: number; arquivo: string; miniatura: string | null }[];
+    for (const m of soltas) {
+      apagar(m.arquivo);
+      if (m.miniatura) apagar(m.miniatura);
+      this.banco.db.prepare('DELETE FROM midias WHERE id = ?').run(m.id);
+    }
+    return soltas.length;
+  }
+
   // Chamado a cada 10 minutos: roda cada rotina uma vez por dia, a partir da hora indicada.
   async tick(): Promise<void> {
     const p = partesNoFuso(new Date(), this.fuso);
@@ -141,5 +162,6 @@ export class Rotinas {
     await rodar('ultimo_backup', 3, () => this.backup());
     await rodar('ultima_conferencia_token', 6, () => this.conferirToken());
     await rodar('ultimas_metricas', 7, async () => { await this.metricasConta(); await this.metricasPosts(); });
+    for (const e of this.extras) await rodar(e.chave, e.hora, e.fn);
   }
 }

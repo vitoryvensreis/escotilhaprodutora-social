@@ -9,7 +9,25 @@ export class ErroRegra extends Error {}
 const EDITAVEIS: StatusPost[] = ['rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'];
 const TIPOS: TipoPost[] = ['imagem', 'carrossel', 'reels'];
 
-export type PostCompleto = Post & { midias: (Midia & { url: string })[] };
+export type MidiaVisivel = Midia & { url: string; url_miniatura: string | null };
+export type PostCompleto = Post & { midias: MidiaVisivel[]; capa: MidiaVisivel | null };
+
+export type DadosPost = {
+  tipo?: string | null;
+  legenda?: string;
+  agendado_para?: string | null;
+  midia_ids?: number[];
+  observacao?: string | null;
+  capa_midia_id?: number | null;
+  thumb_offset_ms?: number | null;
+};
+
+// 1 vídeo = reels, 1 imagem = post, 2 ou mais = carrossel.
+export function tipoAutomatico(midias: Pick<Midia, 'tipo'>[]): TipoPost | null {
+  if (midias.length === 0) return null;
+  if (midias.length === 1) return midias[0].tipo === 'video' ? 'reels' : 'imagem';
+  return 'carrossel';
+}
 
 export class Servico {
   banco: Banco;
@@ -24,8 +42,13 @@ export class Servico {
     this.horariosPadrao = horariosPadrao;
   }
 
+  visivel(m: Midia): MidiaVisivel {
+    return { ...m, url: this.midias.urlPublica(m.arquivo), url_miniatura: this.midias.urlMiniatura(m) };
+  }
+
   completo(p: Post): PostCompleto {
-    return { ...p, midias: this.banco.midiasDoPost(p.id).map((m) => ({ ...m, url: this.midias.urlPublica(m.arquivo) })) };
+    const capa = p.capa_midia_id ? this.banco.midia(p.capa_midia_id) : undefined;
+    return { ...p, midias: this.banco.midiasDoPost(p.id).map((m) => this.visivel(m)), capa: capa ? this.visivel(capa) : null };
   }
 
   obter(id: number): PostCompleto {
@@ -34,49 +57,72 @@ export class Servico {
     return this.completo(p);
   }
 
-  private conferirMidias(ids: number[], postId: number | null): void {
-    for (const id of ids) {
+  private conferirMidias(ids: number[], postId: number | null): Midia[] {
+    if (new Set(ids).size !== ids.length) throw new ErroRegra('A mesma mídia aparece mais de uma vez.');
+    if (ids.length > 10) throw new ErroRegra('No máximo 10 mídias por post.');
+    return ids.map((id) => {
       const m = this.banco.midia(id);
       if (!m) throw new ErroRegra(`Mídia ${id} não encontrada.`);
       if (m.post_id !== null && m.post_id !== postId) throw new ErroRegra(`Mídia ${id} já pertence ao post ${m.post_id}.`);
-    }
-    if (new Set(ids).size !== ids.length) throw new ErroRegra('A mesma mídia aparece mais de uma vez.');
+      if (m.finalidade === 'capa') throw new ErroRegra(`Mídia ${id} foi enviada como capa; use-a em capa_midia_id.`);
+      return m;
+    });
   }
 
-  private conferirData(iso: string | null): void {
+  private conferirCapa(id: number | null | undefined): void {
+    if (id === null || id === undefined) return;
+    const m = this.banco.midia(id);
+    if (!m) throw new ErroRegra(`Capa ${id} não encontrada.`);
+    if (m.tipo !== 'imagem') throw new ErroRegra('A capa precisa ser uma imagem.');
+  }
+
+  private conferirData(iso: string | null | undefined): void {
     if (iso && new Date(iso).getTime() < Date.now() - 60_000) throw new ErroRegra('A data e hora do post já passou.');
   }
 
-  criar(dados: { tipo: string; legenda: string; agendado_para: string | null; midia_ids: number[]; observacao?: string | null }, origem: Origem): PostCompleto {
-    if (!TIPOS.includes(dados.tipo as TipoPost)) throw new ErroRegra('Tipo deve ser imagem, carrossel ou reels.');
+  private resolverTipo(pedido: string | null | undefined, midias: Midia[], atual?: TipoPost): TipoPost {
+    if (pedido && pedido !== 'auto') {
+      if (!TIPOS.includes(pedido as TipoPost)) throw new ErroRegra('Tipo deve ser imagem, carrossel ou reels.');
+      return pedido as TipoPost;
+    }
+    return tipoAutomatico(midias) ?? atual ?? 'imagem';
+  }
+
+  criar(dados: DadosPost, origem: Origem): PostCompleto {
+    const ids = dados.midia_ids ?? [];
+    const midias = this.conferirMidias(ids, null);
     this.conferirData(dados.agendado_para);
-    this.conferirMidias(dados.midia_ids, null);
+    this.conferirCapa(dados.capa_midia_id);
+    const tipo = this.resolverTipo(dados.tipo, midias);
     // Quem vem do painel cria rascunho; IA sempre manda para aprovação.
     const status: StatusPost = origem === 'painel' ? 'rascunho' : 'aguardando_aprovacao';
     const id = this.banco.transacao(() => {
       const novo = this.banco.criarPost({
-        tipo: dados.tipo as TipoPost, legenda: dados.legenda ?? '', agendado_para: dados.agendado_para,
+        tipo, legenda: dados.legenda ?? '', agendado_para: dados.agendado_para ?? null,
         status, criado_por: origem, observacao: dados.observacao ?? null,
       });
-      this.banco.definirMidiasDoPost(novo, dados.midia_ids);
+      this.banco.definirMidiasDoPost(novo, ids);
+      this.banco.atualizarPost(novo, { capa_midia_id: dados.capa_midia_id ?? null, thumb_offset_ms: dados.thumb_offset_ms ?? null });
       return novo;
     });
     this.banco.log(origem, 'criar', id);
     return this.obter(id);
   }
 
-  editar(id: number, dados: { tipo?: string; legenda?: string; agendado_para?: string | null; midia_ids?: number[]; observacao?: string | null }, origem: Origem): PostCompleto {
+  editar(id: number, dados: DadosPost, origem: Origem): PostCompleto {
     const p = this.banco.post(id);
     if (!p) throw new ErroRegra(`Post ${id} não encontrado.`);
     if (!EDITAVEIS.includes(p.status)) throw new ErroRegra(`Post com status "${p.status}" não pode ser editado.`);
-    if (dados.tipo !== undefined && !TIPOS.includes(dados.tipo as TipoPost)) throw new ErroRegra('Tipo deve ser imagem, carrossel ou reels.');
+    const midias = dados.midia_ids ? this.conferirMidias(dados.midia_ids, id) : this.banco.midiasDoPost(id);
     if (dados.agendado_para !== undefined) this.conferirData(dados.agendado_para);
-    if (dados.midia_ids) this.conferirMidias(dados.midia_ids, id);
+    if (dados.capa_midia_id !== undefined) this.conferirCapa(dados.capa_midia_id);
     const campos: Partial<Post> = {};
-    if (dados.tipo !== undefined) campos.tipo = dados.tipo as TipoPost;
+    if (dados.tipo !== undefined || dados.midia_ids) campos.tipo = this.resolverTipo(dados.tipo, midias, p.tipo);
     if (dados.legenda !== undefined) campos.legenda = dados.legenda;
     if (dados.agendado_para !== undefined) campos.agendado_para = dados.agendado_para;
     if (dados.observacao !== undefined) campos.observacao = dados.observacao;
+    if (dados.capa_midia_id !== undefined) campos.capa_midia_id = dados.capa_midia_id;
+    if (dados.thumb_offset_ms !== undefined) campos.thumb_offset_ms = dados.thumb_offset_ms;
     // Alteração feita por IA em post aprovado volta para aprovação.
     if (origem !== 'painel' && (p.status === 'aprovado' || p.status === 'erro')) campos.status = 'aguardando_aprovacao';
     if (p.status === 'erro' && origem === 'painel') { campos.status = 'rascunho'; campos.erro = null; campos.tentativas = 0; }
@@ -141,7 +187,7 @@ export class Servico {
     return livres;
   }
 
-  private chaveDia(iso: string): string {
+  chaveDia(iso: string): string {
     const p = partesNoFuso(new Date(iso), this.fuso);
     return `${p.ano}-${p.mes}-${p.dia}`;
   }

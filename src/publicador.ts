@@ -116,7 +116,12 @@ export class Publicador {
       return r.id;
     }
     if (post.tipo === 'reels') {
-      const r = await this.graph.post(`${ig}/media`, { media_type: 'REELS', video_url: url(midias[0]), caption: post.legenda, share_to_feed: true });
+      const capa = post.capa_midia_id ? this.banco.midia(post.capa_midia_id) : undefined;
+      const r = await this.graph.post(`${ig}/media`, {
+        media_type: 'REELS', video_url: url(midias[0]), caption: post.legenda, share_to_feed: true,
+        cover_url: capa ? url(capa) : undefined,
+        thumb_offset: !capa && post.thumb_offset_ms ? Math.max(0, Math.round(post.thumb_offset_ms)) : undefined,
+      });
       return r.id;
     }
     // Carrossel: um contêiner por item, depois o contêiner do carrossel.

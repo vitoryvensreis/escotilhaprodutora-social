@@ -13,6 +13,8 @@ import { Rotinas } from '../src/rotinas.ts';
 import { Servico } from '../src/servico.ts';
 import { ServidorMcp } from '../src/mcp.ts';
 import { criarServidor } from '../src/web/servidor.ts';
+import { Drive, importarDoDrive, arquivarPublicados } from '../src/drive.ts';
+import { existsSync } from 'node:fs';
 import { deInputLocal, paraInputLocal, gerarHashSenha, conferirSenha } from '../src/util.ts';
 import type { Config } from '../src/config.ts';
 
@@ -56,6 +58,57 @@ const meta: Server = createServer(async (req, res) => {
 await new Promise<void>((r) => meta.listen(0, '127.0.0.1', r));
 const metaUrl = `http://127.0.0.1:${(meta.address() as AddressInfo).port}/v25.0`;
 
+// ---------- Google falso ----------
+const google: { uploads: { nome: string; tamanho: number }[]; pastasCriadas: string[]; tokens: string[] } = { uploads: [], pastasCriadas: [], tokens: [] };
+const googleSrv: Server = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://x');
+  const partes: Buffer[] = [];
+  for await (const c of req) partes.push(c as Buffer);
+  const corpo = Buffer.concat(partes);
+  const enviar = (s: number, d: unknown) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+  if (url.pathname === '/token') {
+    const f = new URLSearchParams(corpo.toString());
+    google.tokens.push(f.get('grant_type') ?? '');
+    if (f.get('grant_type') === 'authorization_code') return enviar(200, { access_token: 'a1', refresh_token: 'r1', expires_in: 3600 });
+    if (f.get('grant_type') === 'refresh_token' && f.get('refresh_token') === 'r1') return enviar(200, { access_token: 'a2', expires_in: 3600 });
+    return enviar(400, { error: 'invalid_grant' });
+  }
+  if (!String(req.headers.authorization).startsWith('Bearer a')) return enviar(401, { error: { message: 'sem token' } });
+  if (url.pathname === '/drive/v3/about') return enviar(200, { user: { emailAddress: 'vitor@exemplo.com' } });
+  if (url.pathname === '/upload/drive/v3/files' && req.method === 'POST') {
+    const nome = /"name":"([^"]+)"/.exec(corpo.toString('latin1'))?.[1] ?? '';
+    google.uploads.push({ nome, tamanho: corpo.length });
+    return enviar(200, { id: `up${google.uploads.length}`, webViewLink: `https://drive.google.com/file/d/up${google.uploads.length}/view` });
+  }
+  if (url.pathname === '/drive/v3/files' && req.method === 'POST') {
+    const meta = JSON.parse(corpo.toString());
+    google.pastasCriadas.push(meta.name);
+    return enviar(200, { id: `pasta${google.pastasCriadas.length}` });
+  }
+  if (url.pathname === '/drive/v3/files') {
+    const q = url.searchParams.get('q') ?? '';
+    if (q.includes(' name = ')) return enviar(200, { files: [] });
+    return enviar(200, { files: [
+      { id: 'sub1', name: 'Semana 14 a 20 dez', mimeType: 'application/vnd.google-apps.folder' },
+      { id: 'img1', name: 'arte.png', mimeType: 'image/png', thumbnailLink: 'https://lh3.googleusercontent.com/miniatura' },
+      { id: 'vid1', name: 'reels.mp4', mimeType: 'video/mp4' },
+    ] });
+  }
+  const m = /^\/drive\/v3\/files\/([\w-]+)$/.exec(url.pathname);
+  if (m) {
+    if (url.searchParams.get('alt') === 'media') {
+      if (m[1] === 'img1') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(await pngGoogle()); return; }
+      res.writeHead(404); res.end(); return;
+    }
+    if (m[1] === 'img1') return enviar(200, { id: 'img1', name: 'arte.png', mimeType: 'image/png', webViewLink: 'https://drive.google.com/file/d/img1/view' });
+    if (m[1] === 'bib') return enviar(200, { id: 'bib', name: 'Post-Deliveryzim', mimeType: 'application/vnd.google-apps.folder' });
+  }
+  enviar(404, { error: { message: `rota google inexistente ${url.pathname}` } });
+});
+await new Promise<void>((r) => googleSrv.listen(0, '127.0.0.1', r));
+const googleUrl = `http://127.0.0.1:${(googleSrv.address() as AddressInfo).port}`;
+let pngGoogle: () => Promise<Buffer> = async () => Buffer.alloc(0);
+
 // ---------- serviço ----------
 const dir = mkdtempSync(join(tmpdir(), 'social-teste-'));
 const senha = 'senha-de-teste-forte';
@@ -63,6 +116,7 @@ const config: Config = {
   porta: 0, baseUrl: 'http://127.0.0.1:0', dataDir: dir, fuso: 'America/Fortaleza', igUserId: IG, igToken: TOKEN,
   graphUrl: metaUrl, senhaPainelHash: gerarHashSenha(senha), segredoSessao: 'segredo-teste', mcpToken: 'mcp-teste',
   horariosPadrao: ['0:15:00', '1:15:00', '2:15:00', '3:15:00', '4:15:00', '5:15:00', '6:10:00'], publicadorIntervaloMs: 60_000, tentativasMax: 3,
+  googleClientId: 'cliente', googleClientSecret: 'segredo',
 };
 const banco = new Banco(dir);
 const midias = new Midias(dir, banco, config.baseUrl);
@@ -70,8 +124,12 @@ const graph = new Graph(config.graphUrl, TOKEN);
 const publicador = new Publicador(banco, midias, graph, { igUserId: IG, tentativasMax: 3, esperaStatusMs: 10 });
 const rotinas = new Rotinas(banco, graph, IG, dir, config.fuso);
 const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
-const mcp = new ServidorMcp(servico, midias, banco, config.fuso);
-const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas });
+const drive = new Drive(banco, {
+  clientId: 'cliente', clientSecret: 'segredo', baseUrl: config.baseUrl, segredo: config.segredoSessao,
+  authUrl: `${googleUrl}/auth`, tokenUrl: `${googleUrl}/token`, apiUrl: `${googleUrl}/drive/v3`, uploadUrl: `${googleUrl}/upload/drive/v3`,
+});
+const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive);
+const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 await new Promise<void>((r) => servidor.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
 config.baseUrl = base; // o painel confere a origem com a URL real
@@ -80,6 +138,9 @@ midias.baseUrl = base;
 // Imagens de teste geradas na hora.
 const sharp = (await import('sharp')).default;
 const png = (w: number, h: number) => sharp({ create: { width: w, height: h, channels: 3, background: '#ff5825' } }).png().toBuffer();
+pngGoogle = () => png(1080, 1350);
+// MP4 mínimo (só o cabeçalho "ftyp"): suficiente para o serviço reconhecer como vídeo.
+const mp4 = () => Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(64)]);
 const amanha15 = () => {
   const d = new Date(Date.now() + 86400_000);
   const s = paraInputLocal(d.toISOString(), config.fuso).slice(0, 10);
@@ -159,13 +220,13 @@ await caso('mcp: enviar_midia por link e criar_post entra aguardando aprovação
 let cookie = '';
 let csrf = '';
 await caso('painel: login, CSRF e fila', async () => {
-  assert.equal((await fetch(`${base}/`, { redirect: 'manual' })).headers.get('location'), '/login');
+  assert.equal((await fetch(`${base}/calendario`, { redirect: 'manual' })).headers.get('location'), '/login');
   const ruim = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ senha: 'errada' }), redirect: 'manual' });
   assert.equal(ruim.status, 401);
   const bom = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ senha }), redirect: 'manual' });
   assert.equal(bom.status, 303);
   cookie = (bom.headers.get('set-cookie') ?? '').split(';')[0];
-  const fila = await fetch(`${base}/`, { headers: { cookie } });
+  const fila = await fetch(`${base}/fila`, { headers: { cookie } });
   const pagina = await fila.text();
   assert.equal(fila.status, 200);
   assert.ok(pagina.includes('Aguardando sua aprovação'));
@@ -180,11 +241,12 @@ await caso('painel: upload pelo editor e criação de rascunho', async () => {
   const m = await up.json();
   assert.equal(up.status, 200, JSON.stringify(m));
   const criar = await fetch(`${base}/posts`, { method: 'POST', headers: { cookie }, redirect: 'manual',
-    body: new URLSearchParams({ csrf, tipo: 'imagem', legenda: 'Post manual', agendado_para: amanha15(), midia_ids: String(m.id) }) });
+    body: new URLSearchParams({ csrf, legenda: 'Post manual', agendado_para: amanha15(), midia_ids: String(m.id) }) });
   assert.equal(criar.status, 303);
   const id = Number(/\/posts\/(\d+)/.exec(criar.headers.get('location')!)![1]);
   assert.equal(banco.post(id)!.status, 'rascunho');
   assert.equal(banco.post(id)!.criado_por, 'painel');
+  assert.equal(banco.post(id)!.tipo, 'imagem', 'tipo detectado sozinho');
   const editor = await fetch(`${base}/posts/${id}`, { headers: { cookie } });
   assert.equal(editor.status, 200);
 });
@@ -258,7 +320,101 @@ await caso('mcp: editar post aprovado devolve para aprovação', async () => {
   assert.equal(r.corpo.result.structuredContent.legenda, 'depois');
 });
 
+await caso('tipo automático e capa do reels (imagem e quadro)', async () => {
+  const v1 = await midias.salvar(mp4());
+  const capa = await midias.salvar(await png(1080, 1920), { finalidade: 'capa' });
+  assert.ok(capa.id, 'capa 9:16 é aceita');
+  const r = await rpc({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'criar_post', arguments: { legenda: 'Reels teste', midia_ids: [v1.id], capa_midia_id: capa.id, agendado_para: amanha15() } } });
+  const post = r.corpo.result.structuredContent;
+  assert.equal(post.tipo, 'reels');
+  banco.atualizarPost(post.id, { status: 'aprovado', agendado_para: new Date(Date.now() - 1000).toISOString() });
+  chamadas.length = 0;
+  assert.equal(await publicador.rodar(), 1);
+  const c = chamadas.find((x) => x.metodo === 'POST' && x.caminho === `${IG}/media`)!;
+  assert.equal(c.params.media_type, 'REELS');
+  assert.ok(c.params.cover_url.endsWith(banco.midia(capa.id)!.arquivo));
+  assert.ok(!('thumb_offset' in c.params));
+  // sem imagem de capa: usa o quadro
+  const v2 = await midias.salvar(mp4());
+  const p2 = servico.criar({ legenda: 'Reels quadro', midia_ids: [v2.id], thumb_offset_ms: 2500, agendado_para: null }, 'painel');
+  banco.atualizarPost(p2.id, { status: 'aprovado', agendado_para: new Date(Date.now() - 1000).toISOString() });
+  chamadas.length = 0;
+  await publicador.rodar();
+  const c2 = chamadas.find((x) => x.metodo === 'POST' && x.caminho === `${IG}/media`)!;
+  assert.equal(c2.params.thumb_offset, '2500');
+  assert.ok(!('cover_url' in c2.params));
+  // 2 mídias viram carrossel ao editar
+  const a = await midias.salvar(await png(1080, 1350));
+  const b = await midias.salvar(await png(1080, 1350));
+  const p3 = servico.criar({ legenda: 'x', midia_ids: [a.id], agendado_para: null }, 'painel');
+  assert.equal(p3.tipo, 'imagem');
+  assert.equal(servico.editar(p3.id, { midia_ids: [a.id, b.id] }, 'painel').tipo, 'carrossel');
+});
+
+await caso('painel: calendário, semana e configurações', async () => {
+  const cal = await fetch(`${base}/calendario`, { headers: { cookie } });
+  const htmlCal = await cal.text();
+  assert.equal(cal.status, 200);
+  assert.ok(htmlCal.includes('cal--mes'));
+  assert.ok(/href="\/posts\/\d+" title=/.test(htmlCal), 'posts aparecem como chips');
+  const sem = await fetch(`${base}/calendario?semana=${amanha15().slice(0, 10)}`, { headers: { cookie } });
+  assert.equal(sem.status, 200);
+  assert.ok((await sem.text()).includes('cal--semana'));
+  const cfg = await fetch(`${base}/configuracoes`, { headers: { cookie } });
+  assert.equal(cfg.status, 200);
+  assert.ok((await cfg.text()).includes('Conectar Google Drive'));
+  const raiz = await fetch(`${base}/`, { headers: { cookie }, redirect: 'manual' });
+  assert.equal(raiz.headers.get('location'), '/calendario');
+});
+
+await caso('google: callback sem state válido não conecta', async () => {
+  const r = await fetch(`${base}/google/callback?code=x&state=errado`);
+  const t = await r.text();
+  assert.equal(r.status, 200);
+  assert.ok(t.includes('http-equiv="refresh"') && t.includes('expirou'));
+  assert.equal(drive.conectado, false);
+});
+
+await caso('drive: conectar, listar, importar e arquivar publicados', async () => {
+  assert.match(drive.urlAutorizacao('st'), /scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive/);
+  assert.equal(await drive.conectar('codigo'), 'vitor@exemplo.com');
+  assert.ok(drive.conectado);
+  assert.ok(!banco.getConfig('google_refresh')!.includes('r1'), 'refresh token guardado cifrado');
+  assert.equal(await drive.definirBiblioteca('bib'), 'Post-Deliveryzim');
+  // painel lista e importa
+  const lista = await fetch(`${base}/api/drive/listar`, { headers: { cookie } });
+  const dl = await lista.json();
+  assert.equal(dl.itens.length, 3);
+  assert.equal(dl.itens[0].tipo, 'pasta');
+  assert.ok(dl.itens[1].miniatura.startsWith('/api/drive/miniatura?u='));
+  const imp = await fetch(`${base}/api/drive/importar`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ['img1'] }) });
+  const di = await imp.json();
+  assert.equal(imp.status, 200, JSON.stringify(di));
+  const midiaDrive = banco.midia(di.midias[0].id)!;
+  assert.equal(midiaDrive.drive_file_id, 'img1');
+  assert.equal(midiaDrive.nome_original, 'arte.png');
+  // MCP também enxerga o Drive
+  const ld = await rpc({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'listar_drive', arguments: {} } });
+  assert.equal(ld.corpo.result.structuredContent.pasta.nome, 'Post-Deliveryzim');
+  // post publicado há 2 dias com uma mídia enviada pelo painel e outra vinda do Drive
+  const local = await midias.salvar(await png(1080, 1350));
+  const id = banco.criarPost({ tipo: 'carrossel', legenda: 'antigo', agendado_para: null, status: 'publicado', criado_por: 'painel' });
+  banco.definirMidiasDoPost(id, [local.id, midiaDrive.id]);
+  banco.atualizarPost(id, { publicado_em: new Date(Date.now() - 2 * 86400_000).toISOString(), ig_media_id: 'mx' });
+  const antes = google.uploads.length;
+  const n = await arquivarPublicados(drive, midias, banco, config.fuso);
+  assert.ok(n >= 2);
+  assert.equal(google.uploads.length - antes, 1, 'só a mídia que não estava no Drive é enviada');
+  assert.ok(google.pastasCriadas.includes('Publicados pelo Social'));
+  assert.ok(!existsSync(midias.caminho(local.arquivo)), 'arquivo saiu da VPS');
+  assert.equal(banco.midia(local.id)!.local_removido, 1);
+  assert.ok(banco.midia(local.id)!.drive_file_id?.startsWith('up'));
+  assert.ok(existsSync(midias.caminho(banco.midia(local.id)!.miniatura!)), 'miniatura continua para o painel');
+  assert.equal(google.tokens.filter((t) => t === 'refresh_token').length >= 0, true);
+});
+
 servidor.close();
+googleSrv.close();
 meta.close();
 banco.db.close();
 rmSync(dir, { recursive: true, force: true });

@@ -5,6 +5,7 @@ import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
 import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
+import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
 
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -21,13 +22,15 @@ export class ServidorMcp {
   midias: Midias;
   banco: Banco;
   fuso: string;
+  drive: Drive | null;
   ferramentas: Ferramenta[];
 
-  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string) {
+  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null) {
     this.servico = servico;
     this.midias = midias;
     this.banco = banco;
     this.fuso = fuso;
+    this.drive = drive;
     this.ferramentas = this.definirFerramentas();
   }
 
@@ -50,7 +53,9 @@ export class ServidorMcp {
       id: p.id, tipo: p.tipo, status: p.status, criado_por: p.criado_por,
       agendado_para: p.agendado_para, agendado_local: formatarDataLocal(p.agendado_para, this.fuso),
       legenda: p.legenda, observacao: p.observacao, erro: p.erro, permalink: p.permalink,
-      midias: (p.midias ?? []).map((m: any) => ({ id: m.id, tipo: m.tipo, url: m.url, largura: m.largura, altura: m.altura })),
+      midias: (p.midias ?? []).map((m: any) => ({ id: m.id, tipo: m.tipo, url: m.local_removido ? m.drive_link : m.url, largura: m.largura, altura: m.altura })),
+      capa: p.capa ? { id: p.capa.id, url: p.capa.local_removido ? p.capa.drive_link : p.capa.url } : null,
+      capa_quadro_ms: p.thumb_offset_ms,
     };
   }
 
@@ -92,6 +97,7 @@ export class ServidorMcp {
           properties: {
             url: { type: 'string', description: 'Link público http(s) do arquivo.' },
             base64: { type: 'string', description: 'Conteúdo do arquivo em base64 (alternativa ao link).' },
+            finalidade: { type: 'string', enum: ['feed', 'capa'], description: 'Use "capa" para a imagem de capa de um reels (qualquer proporção; ideal 9:16).' },
           },
         },
         executar: async (a) => {
@@ -99,27 +105,30 @@ export class ServidorMcp {
           if (a.url) buf = await this.midias.baixar(String(a.url));
           else if (a.base64) buf = Buffer.from(String(a.base64).replace(/^data:[^,]+,/, ''), 'base64');
           else throw new ErroRegra('Informe url ou base64.');
-          const m = await this.midias.salvar(buf);
+          const m = await this.midias.salvar(buf, { finalidade: a.finalidade === 'capa' ? 'capa' : 'feed' });
           return { id: m.id, tipo: m.tipo, url: this.midias.urlPublica(m.arquivo), largura: m.largura, altura: m.altura };
         },
       },
       {
         name: 'criar_post',
-        description: 'Cria um post na fila. Ele entra como "aguardando_aprovacao" e só é publicado depois que o Vitor aprovar no painel.',
+        description: 'Cria um post na fila. Ele entra como "aguardando_aprovacao" e só é publicado depois que o Vitor aprovar no painel. O tipo é detectado pelas mídias (1 vídeo = reels, 1 imagem = post, 2+ = carrossel).',
         inputSchema: {
           type: 'object',
           properties: {
-            tipo: { type: 'string', enum: ['imagem', 'carrossel', 'reels'] },
+            tipo: { type: 'string', enum: ['auto', 'imagem', 'carrossel', 'reels'], description: 'Opcional; padrão auto.' },
             legenda: { type: 'string', description: 'Legenda completa com hashtags (máx. 2.200 caracteres, 30 hashtags).' },
             agendado_para: dataSchema,
             midia_ids: { type: 'array', items: { type: 'integer' }, description: 'IDs devolvidos por enviar_midia, na ordem do carrossel.' },
             observacao: { type: 'string', description: 'Nota para quem aprova (tema, objetivo, fonte).' },
+            capa_midia_id: { type: 'integer', description: 'Reels: id da imagem de capa (enviar_midia com finalidade "capa").' },
+            capa_quadro_ms: { type: 'integer', description: 'Reels sem imagem de capa: momento do vídeo, em milissegundos, usado como capa.' },
           },
-          required: ['tipo', 'legenda', 'midia_ids'],
+          required: ['legenda', 'midia_ids'],
         },
         executar: async (a, origem) => this.resumo(this.servico.criar({
-          tipo: a.tipo, legenda: a.legenda, agendado_para: this.data(a.agendado_para),
+          tipo: a.tipo ?? 'auto', legenda: a.legenda, agendado_para: this.data(a.agendado_para),
           midia_ids: a.midia_ids ?? [], observacao: a.observacao ?? null,
+          capa_midia_id: a.capa_midia_id ?? null, thumb_offset_ms: a.capa_quadro_ms ?? null,
         }, origem)),
       },
       {
@@ -134,15 +143,42 @@ export class ServidorMcp {
             agendado_para: dataSchema,
             midia_ids: { type: 'array', items: { type: 'integer' } },
             observacao: { type: 'string' },
+            capa_midia_id: { type: ['integer', 'null'] },
+            capa_quadro_ms: { type: ['integer', 'null'] },
           },
           required: ['id'],
         },
         executar: async (a, origem) => {
           const dados: Record<string, unknown> = {};
-          for (const k of ['tipo', 'legenda', 'midia_ids', 'observacao']) if (a[k] !== undefined) dados[k] = a[k];
+          for (const k of ['tipo', 'legenda', 'midia_ids', 'observacao', 'capa_midia_id']) if (a[k] !== undefined) dados[k] = a[k];
+          if (a.capa_quadro_ms !== undefined) dados.thumb_offset_ms = a.capa_quadro_ms;
           if (a.agendado_para !== undefined) dados.agendado_para = this.data(a.agendado_para);
           return this.resumo(this.servico.editar(a.id, dados, origem));
         },
+      },
+      {
+        name: 'listar_drive',
+        description: 'Lista imagens, vídeos e subpastas de uma pasta do Google Drive (padrão: a pasta da biblioteca escolhida no painel).',
+        inputSchema: { type: 'object', properties: { pasta_id: { type: 'string', description: 'ID da pasta; omita para a biblioteca.' } } },
+        executar: async (a) => {
+          const drive = this.exigirDrive();
+          const pasta = a.pasta_id || drive.pastaBiblioteca()?.id || 'root';
+          const r = await drive.listar(pasta);
+          return { pasta: { id: r.pasta.id, nome: r.pasta.name }, itens: r.itens.map((i) => ({ id: i.id, nome: i.name, tipo: i.mimeType.includes('folder') ? 'pasta' : i.mimeType.startsWith('video/') ? 'video' : 'imagem', modificado: i.modifiedTime })) };
+        },
+      },
+      {
+        name: 'importar_drive',
+        description: 'Traz arquivos do Google Drive para a fila e devolve os ids de mídia para usar em criar_post.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            arquivo_ids: { type: 'array', items: { type: 'string' }, description: 'IDs dos arquivos no Drive (de listar_drive).' },
+            finalidade: { type: 'string', enum: ['feed', 'capa'] },
+          },
+          required: ['arquivo_ids'],
+        },
+        executar: async (a) => importarDoDrive(this.exigirDrive(), this.midias, this.banco, a.arquivo_ids ?? [], a.finalidade === 'capa' ? 'capa' : 'feed'),
       },
       {
         name: 'cancelar_post',
@@ -193,6 +229,11 @@ export class ServidorMcp {
     ];
   }
 
+  private exigirDrive(): Drive {
+    if (!this.drive || !this.drive.conectado) throw new ErroRegra('Google Drive não conectado. Conecte em Configurações no painel.');
+    return this.drive;
+  }
+
   // Processa uma mensagem JSON-RPC (ou um lote). Devolve null para notificações.
   async processar(msg: any, origem: Origem): Promise<any | null> {
     if (Array.isArray(msg)) {
@@ -213,8 +254,8 @@ export class ServidorMcp {
         return ok({
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'escotilhaprodutora-social', version: '0.1.0' },
-          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia para cada imagem, depois criar_post com os ids e um horário de horarios_livres. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
+          serverInfo: { name: 'escotilhaprodutora-social', version: '0.2.0' },
+          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. O tipo é detectado sozinho. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
         });
       }
       case 'ping':

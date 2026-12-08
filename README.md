@@ -10,7 +10,22 @@ Projeto separado do Deliveryzim (`cardapim`): não acessa o banco nem o código 
 2. Posts criados por IA entram como **Aguardando aprovação**; os do painel entram como **Rascunho**.
 3. Você aprova no painel (um por um ou "Aprovar todos"). Nenhuma ferramenta do MCP aprova ou publica.
 4. A cada minuto o serviço publica os posts aprovados cujo horário chegou.
-5. Todo dia: backup do banco (3h), conferência do token (6h) e leitura das métricas (7h).
+5. Todo dia: backup do banco (3h), arquivo no Google Drive e limpeza de mídias soltas (4h), conferência do token (6h) e leitura das métricas (7h).
+
+## Painel
+
+- **Calendário** (mês ou semana; no celular vira agenda) com cada post, miniatura, horário, tipo e status escrito.
+- **Fila** com o que espera aprovação e o botão "Aprovar os próximos 8 dias".
+- **Editor**: arraste as mídias, reordene, escolha do computador ou do Drive. O tipo é detectado sozinho: 1 vídeo vira reels, 1 imagem vira post, 2 ou mais viram carrossel.
+- **Capa do reels**: escolha um quadro do vídeo (vai como `thumb_offset`) ou envie uma imagem de capa (vai como `cover_url`, ideal 1080 x 1920).
+- **Métricas** e **Configurações** (Drive, token da Meta, MCP, horários).
+
+## Google Drive (biblioteca + arquivo)
+
+- Conecte em Configurações → Conectar Google Drive e escolha a pasta da biblioteca (ex.: `Post-Deliveryzim`).
+- No editor, "Escolher do Drive" copia o arquivo para a VPS só enquanto o post está na fila.
+- 24 horas depois de publicado, a mídia vai para a subpasta `Publicados pelo Social/AAAA-MM` (se ainda não estiver no Drive) e o arquivo sai da VPS; fica só a miniatura.
+- Precisa de `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env` (cliente OAuth "Aplicativo da Web" com o redirecionamento `BASE_URL/google/callback`). O token de acesso fica criptografado no banco.
 
 Status de um post: `rascunho` → `aguardando_aprovacao` → `aprovado` → `publicando` → `publicado` (ou `erro`, com o motivo, ou `cancelado`).
 
@@ -101,8 +116,10 @@ Servidor MCP HTTP com cabeçalho:
 | --- | --- |
 | `listar_posts` | Lista a fila por status e período |
 | `obter_post` | Detalhes de um post |
-| `enviar_midia` | Recebe imagem/vídeo por link público ou base64 e devolve o id |
-| `criar_post` | Cria post (entra como aguardando aprovação) |
+| `enviar_midia` | Recebe imagem/vídeo por link público ou base64 e devolve o id (`finalidade: capa` para capa de reels) |
+| `listar_drive` | Lista a pasta da biblioteca no Drive |
+| `importar_drive` | Traz arquivos do Drive para a fila e devolve os ids |
+| `criar_post` | Cria post (tipo automático; reels aceita `capa_midia_id` ou `capa_quadro_ms`; entra como aguardando aprovação) |
 | `editar_post` | Altera post não publicado; se estava aprovado, volta para aprovação |
 | `cancelar_post` | Tira da fila |
 | `horarios_livres` | Horários padrão dos próximos dias sem post |
@@ -129,7 +146,7 @@ Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
 
 ## Backup
 
-O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias ficam em `data/midia/`. Para guardar fora da VPS, copie a pasta `data/` inteira.
+O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias da fila ficam em `data/midia/`; as publicadas são arquivadas no Drive. Para guardar fora da VPS, copie a pasta `data/` inteira.
 
 ## Pendências conhecidas
 

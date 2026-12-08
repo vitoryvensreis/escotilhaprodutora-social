@@ -1,6 +1,6 @@
 // Armazena imagens e vídeos dos posts. A Meta baixa os arquivos por link público,
 // então eles ficam em DATA_DIR/midia com nomes longos e aleatórios.
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -14,6 +14,7 @@ type SharpFn = (input: Buffer) => {
   rotate(): ReturnType<SharpFn>;
   flatten(o: { background: string }): ReturnType<SharpFn>;
   jpeg(o: { quality: number; mozjpeg?: boolean }): ReturnType<SharpFn>;
+  resize(o: { width: number; withoutEnlargement?: boolean }): ReturnType<SharpFn>;
   toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }>;
   metadata(): Promise<{ width?: number; height?: number }>;
 };
@@ -81,8 +82,37 @@ export class Midias {
     return /^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo) && existsSync(this.caminho(arquivo));
   }
 
+  // Endereço para mostrar no painel: a miniatura, se houver; senão o próprio arquivo.
+  urlMiniatura(m: { arquivo: string; miniatura: string | null; tipo: string; local_removido: number }): string | null {
+    if (m.miniatura) return this.urlPublica(m.miniatura);
+    if (m.tipo === 'imagem' && !m.local_removido) return this.urlPublica(m.arquivo);
+    return null;
+  }
+
+  removerLocal(arquivo: string): void {
+    rmSync(this.caminho(arquivo), { force: true });
+  }
+
+  // Miniatura (largura 480) enviada pelo navegador para vídeos ou gerada aqui para imagens.
+  async salvarMiniatura(buf: Buffer): Promise<string | null> {
+    const sharp = await carregarSharp();
+    if (!sharp) {
+      if (detectarTipo(buf) !== 'jpeg') return null;
+      const arquivo = `${idAleatorio(24)}.jpg`;
+      writeFileSync(this.caminho(arquivo), buf);
+      return arquivo;
+    }
+    const r = await sharp(buf).rotate().resize({ width: 480, withoutEnlargement: true }).flatten({ background: '#ffffff' })
+      .jpeg({ quality: 80 }).toBuffer({ resolveWithObject: true });
+    const arquivo = `${idAleatorio(24)}.jpg`;
+    writeFileSync(this.caminho(arquivo), r.data);
+    return arquivo;
+  }
+
   // Salva um arquivo enviado. Imagens viram JPEG (exigência da Meta); vídeos ficam em MP4/MOV.
-  async salvar(buf: Buffer): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null }> {
+  async salvar(buf: Buffer, op: { finalidade?: 'feed' | 'capa'; nomeOriginal?: string | null; driveFileId?: string | null; driveLink?: string | null } = {}): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }> {
+    const finalidade = op.finalidade ?? 'feed';
+    const extras = { finalidade, nome_original: op.nomeOriginal ?? null, drive_file_id: op.driveFileId ?? null, drive_link: op.driveLink ?? null };
     const tipo = detectarTipo(buf);
     if (!tipo) throw new Error('Formato não reconhecido. Envie JPEG, PNG, WEBP ou MP4.');
 
@@ -90,8 +120,9 @@ export class Midias {
       if (buf.length > LIMITE_VIDEO) throw new Error('Vídeo maior que 300 MB.');
       const arquivo = `${idAleatorio(24)}.mp4`;
       writeFileSync(this.caminho(arquivo), buf);
-      const id = this.banco.criarMidia({ arquivo, tipo: 'video', largura: null, altura: null });
-      return { id, arquivo, tipo: 'video', largura: null, altura: null };
+      if (finalidade === 'capa') throw new Error('A capa precisa ser uma imagem.');
+      const id = this.banco.criarMidia({ arquivo, tipo: 'video', largura: null, altura: null, ...extras });
+      return { id, arquivo, tipo: 'video', largura: null, altura: null, miniatura: null };
     }
 
     let jpeg = buf;
@@ -112,7 +143,7 @@ export class Midias {
       altura = d?.altura ?? null;
     }
     if (jpeg.length > LIMITE_IMAGEM) throw new Error('Imagem maior que 8 MB depois de convertida.');
-    if (largura && altura) {
+    if (largura && altura && finalidade === 'feed') {
       const proporcao = largura / altura;
       if (proporcao < 0.8 - 0.01 || proporcao > 1.91 + 0.01) {
         throw new Error(`Proporção ${largura}x${altura} fora do aceito pelo Instagram (entre 4:5 e 1,91:1).`);
@@ -120,8 +151,9 @@ export class Midias {
     }
     const arquivo = `${idAleatorio(24)}.jpg`;
     writeFileSync(this.caminho(arquivo), jpeg);
-    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura });
-    return { id, arquivo, tipo: 'imagem', largura, altura };
+    const miniatura = sharp ? await this.salvarMiniatura(jpeg) : null;
+    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura, miniatura, ...extras });
+    return { id, arquivo, tipo: 'imagem', largura, altura, miniatura };
   }
 
   // Baixa uma mídia de um link público (usado pelo MCP). Bloqueia endereços internos.

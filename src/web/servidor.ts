@@ -1,16 +1,17 @@
-// Servidor HTTP: painel (com login), arquivos de mídia públicos e endpoint MCP.
+// Servidor HTTP: painel (com login), arquivos de mídia públicos, Google Drive e endpoint MCP.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Banco, Origem } from '../db.ts';
 import type { Midias } from '../midias.ts';
-import type { Servico } from '../servico.ts';
+import type { Servico, PostCompleto } from '../servico.ts';
 import type { ServidorMcp } from '../mcp.ts';
 import type { Rotinas } from '../rotinas.ts';
 import { ErroRegra } from '../servico.ts';
-import { conferirSenha, assinar, iguaisSeguro, deInputLocal } from '../util.ts';
-import { paginaLogin, paginaFila, paginaEditor, paginaMetricas } from './views.ts';
+import { ErroDrive, importarDoDrive, type Drive } from '../drive.ts';
+import { conferirSenha, assinar, iguaisSeguro, deInputLocal, partesNoFuso, idAleatorio } from '../util.ts';
+import { paginaLogin, paginaFila, paginaEditor, paginaMetricas, paginaCalendario, paginaConfiguracoes, type DiaCalendario } from './views.ts';
 
 const PUBLIC_DIR = join(import.meta.dirname, '..', '..', 'public');
 const TIPOS_MIME: Record<string, string> = {
@@ -18,8 +19,9 @@ const TIPOS_MIME: Record<string, string> = {
   '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 const SESSAO_DIAS = 30;
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas };
+type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive };
 
 class ErroHttp extends Error {
   status: number;
@@ -56,7 +58,7 @@ function html(res: ServerResponse, status: number, corpo: string): void {
     'X-Frame-Options': 'DENY',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; media-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'",
   });
   res.end(corpo);
 }
@@ -69,6 +71,13 @@ function json(res: ServerResponse, status: number, dados: unknown, extra: Record
 function redirecionar(res: ServerResponse, para: string, extra: Record<string, string | string[]> = {}): void {
   res.writeHead(303, { Location: para, ...extra });
   res.end();
+}
+
+// Redireciona por uma página nossa, para o navegador mandar o cookie da sessão (SameSite=Strict).
+function irPara(res: ServerResponse, para: string, extra: Record<string, string | string[]> = {}): void {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...extra });
+  const alvo = para.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  res.end(`<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${alvo}"><title>Voltando…</title><a href="${alvo}">Continuar</a>`);
 }
 
 function comMensagem(caminho: string, tipo: 'aviso' | 'erro', texto: string): string {
@@ -94,14 +103,18 @@ function servirArquivo(req: IncomingMessage, res: ServerResponse, caminho: strin
   createReadStream(caminho).pipe(res);
 }
 
+// Datas do calendário (dia do calendário, sem fuso).
+function dataUtc(s: string): Date { return new Date(`${s}T12:00:00Z`); }
+function fmtData(d: Date): string { return d.toISOString().slice(0, 10); }
+function somarDias(s: string, n: number): string { const d = dataUtc(s); d.setUTCDate(d.getUTCDate() + n); return fmtData(d); }
+
 export function criarServidor(d: Deps): Server {
-  const { config, banco, servico, mcp, midias, rotinas } = d;
-  const seguro = config.baseUrl.startsWith('https://');
+  const { config, banco, servico, mcp, midias, rotinas, drive } = d;
   const tentativasLogin = new Map<string, { n: number; ate: number }>();
+  const seguro = () => config.baseUrl.startsWith('https://');
 
   const criarSessao = (): string => {
-    const expira = Date.now() + SESSAO_DIAS * 86400_000;
-    const valor = `${expira}`;
+    const valor = `${Date.now() + SESSAO_DIAS * 86400_000}`;
     return `${valor}.${assinar(valor, config.segredoSessao)}`;
   };
   const sessaoValida = (req: IncomingMessage): string | null => {
@@ -113,13 +126,14 @@ export function criarServidor(d: Deps): Server {
     return s;
   };
   const csrfDe = (sessao: string) => assinar(`csrf:${sessao}`, config.segredoSessao);
-  const cookieSessao = (valor: string, maxAge: number) =>
-    `sessao=${encodeURIComponent(valor)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${seguro ? '; Secure' : ''}`;
-
+  const cookie = (nome: string, valor: string, maxAge: number, sameSite = 'Strict') =>
+    `${nome}=${encodeURIComponent(valor)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${seguro() ? '; Secure' : ''}`;
   const conferirOrigem = (req: IncomingMessage) => {
     const origem = req.headers.origin;
     if (origem && origem !== config.baseUrl && origem !== `http://localhost:${config.porta}`) throw new ErroHttp(403, 'Origem não permitida.');
   };
+  const pendentes = () => banco.listarPosts({ status: ['aguardando_aprovacao'] }).length;
+  const comp = (s: Parameters<typeof banco.listarPosts>[0]) => banco.listarPosts(s).map((p) => servico.completo(p));
 
   async function tratarMcp(req: IncomingMessage, res: ServerResponse, tokenNaUrl: string | null, url: URL): Promise<void> {
     const auth = req.headers.authorization ?? '';
@@ -128,7 +142,6 @@ export function criarServidor(d: Deps): Server {
       json(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Não autorizado' } }, { 'WWW-Authenticate': 'Bearer' });
       return;
     }
-    if (req.method === 'GET') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
     if (req.method === 'DELETE') { res.writeHead(200); res.end(); return; }
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return; }
     const o = url.searchParams.get('origem');
@@ -143,6 +156,54 @@ export function criarServidor(d: Deps): Server {
     const resposta = await mcp.processar(msg, origem);
     if (resposta === null) { res.writeHead(202); res.end(); return; }
     json(res, 200, resposta);
+  }
+
+  function montarCalendario(url: URL) {
+    const hojeP = partesNoFuso(new Date(), config.fuso);
+    const hoje = `${hojeP.ano}-${hojeP.mes}-${hojeP.dia}`;
+    const semanaParam = url.searchParams.get('semana');
+    const modo: 'mes' | 'semana' = semanaParam ? 'semana' : 'mes';
+    let inicio: string, fim: string, titulo: string, anterior: string, proximo: string, outroModoHref: string, hojeHref: string;
+    let mesRef = '';
+    if (modo === 'semana') {
+      const base = /^\d{4}-\d{2}-\d{2}$/.test(semanaParam ?? '') ? (semanaParam as string) : hoje;
+      inicio = somarDias(base, -dataUtc(base).getUTCDay());
+      fim = somarDias(inicio, 7);
+      const fimVis = somarDias(inicio, 6);
+      titulo = `Semana de ${Number(inicio.slice(8))}/${inicio.slice(5, 7)} a ${Number(fimVis.slice(8))}/${fimVis.slice(5, 7)}`;
+      anterior = `/calendario?semana=${somarDias(inicio, -7)}`;
+      proximo = `/calendario?semana=${somarDias(inicio, 7)}`;
+      outroModoHref = `/calendario?mes=${inicio.slice(0, 7)}`;
+      hojeHref = `/calendario?semana=${hoje}`;
+    } else {
+      const m = url.searchParams.get('mes');
+      mesRef = /^\d{4}-\d{2}$/.test(m ?? '') ? (m as string) : hoje.slice(0, 7);
+      const primeiro = `${mesRef}-01`;
+      const [ano, mes] = mesRef.split('-').map(Number);
+      const ultimo = fmtData(new Date(Date.UTC(ano, mes, 0, 12)));
+      inicio = somarDias(primeiro, -dataUtc(primeiro).getUTCDay());
+      fim = somarDias(ultimo, 7 - dataUtc(ultimo).getUTCDay());
+      titulo = `${MESES[mes - 1]} de ${ano}`;
+      const mesAnt = fmtData(new Date(Date.UTC(ano, mes - 2, 1, 12))).slice(0, 7);
+      const mesProx = fmtData(new Date(Date.UTC(ano, mes, 1, 12))).slice(0, 7);
+      anterior = `/calendario?mes=${mesAnt}`;
+      proximo = `/calendario?mes=${mesProx}`;
+      outroModoHref = `/calendario?semana=${mesRef === hoje.slice(0, 7) ? hoje : primeiro}`;
+      hojeHref = '/calendario';
+    }
+    const de = deInputLocal(`${inicio}T00:00`, config.fuso) as string;
+    const ate = deInputLocal(`${fim}T00:00`, config.fuso) as string;
+    const porDia = new Map<string, PostCompleto[]>();
+    for (const p of comp({ status: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'], de, ate, limite: 500 })) {
+      if (!p.agendado_para) continue;
+      const chave = servico.chaveDia(p.agendado_para);
+      porDia.set(chave, [...(porDia.get(chave) ?? []), p]);
+    }
+    const dias: DiaCalendario[] = [];
+    for (let dia = inicio; dia < fim; dia = somarDias(dia, 1)) {
+      dias.push({ data: dia, dia: Number(dia.slice(8)), doMes: modo === 'semana' || dia.slice(0, 7) === mesRef, hoje: dia === hoje, posts: porDia.get(dia) ?? [] });
+    }
+    return { modo, titulo, anterior, proximo, outroModoHref, hojeHref, dias };
   }
 
   async function tratar(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -164,7 +225,7 @@ export function criarServidor(d: Deps): Server {
       const rel = normalize(caminho.slice('/static/'.length)).replace(/^(\.\.[/\\])+/, '');
       const alvo = join(PUBLIC_DIR, rel);
       if (!alvo.startsWith(PUBLIC_DIR) || !existsSync(alvo) || !statSync(alvo).isFile()) { res.writeHead(404); res.end(); return; }
-      servirArquivo(req, res, alvo, 'public, max-age=3600');
+      servirArquivo(req, res, alvo, 'public, max-age=300');
       return;
     }
 
@@ -184,7 +245,7 @@ export function criarServidor(d: Deps): Server {
         const form = new URLSearchParams((await lerCorpo(req, 10_000)).toString('utf8'));
         if (conferirSenha(form.get('senha') ?? '', config.senhaPainelHash)) {
           tentativasLogin.delete(ip);
-          redirecionar(res, '/', { 'Set-Cookie': cookieSessao(criarSessao(), SESSAO_DIAS * 86400) });
+          redirecionar(res, '/calendario', { 'Set-Cookie': cookie('sessao', criarSessao(), SESSAO_DIAS * 86400) });
           banco.log('painel', 'login', null);
         } else {
           tentativasLogin.set(ip, { n: (t && t.ate > Date.now() ? t.n : 0) + 1, ate: Date.now() + 15 * 60_000 });
@@ -194,19 +255,147 @@ export function criarServidor(d: Deps): Server {
       }
     }
 
+    // Volta do Google: sem sessão (o cookie Strict não vem de outro site); protegido pelo state.
+    if (caminho === '/google/callback' && metodo === 'GET') {
+      const state = url.searchParams.get('state') ?? '';
+      const esperado = cookies(req).google_state ?? '';
+      const limpar = cookie('google_state', '', 0, 'Lax');
+      if (!state || !esperado || !iguaisSeguro(state, esperado)) {
+        irPara(res, comMensagem('/configuracoes', 'erro', 'Conexão com o Google expirou. Tente de novo.'), { 'Set-Cookie': limpar });
+        return;
+      }
+      if (url.searchParams.get('error')) {
+        irPara(res, comMensagem('/configuracoes', 'erro', 'Conexão com o Google cancelada.'), { 'Set-Cookie': limpar });
+        return;
+      }
+      try {
+        const email = await drive.conectar(url.searchParams.get('code') ?? '');
+        banco.log('painel', 'drive_conectado', null, { email });
+        irPara(res, comMensagem('/configuracoes', 'aviso', `Google Drive conectado (${email}). Agora escolha a pasta da biblioteca.`), { 'Set-Cookie': limpar });
+      } catch (e) {
+        irPara(res, comMensagem('/configuracoes', 'erro', (e as Error).message), { 'Set-Cookie': limpar });
+      }
+      return;
+    }
+
     // ----- daqui para baixo, só com login -----
     const sessao = sessaoValida(req);
     if (!sessao) {
-      if (metodo === 'GET') redirecionar(res, '/login');
+      if (metodo === 'GET' && !caminho.startsWith('/api/')) redirecionar(res, '/login');
       else json(res, 401, { erro: 'Faça login de novo.' });
       return;
     }
     const csrf = csrfDe(sessao);
     const aviso = url.searchParams.get('aviso');
     const erroMsg = url.searchParams.get('erro');
+    const exigirCsrfCabecalho = () => {
+      conferirOrigem(req);
+      if (!iguaisSeguro(String(req.headers['x-csrf'] ?? ''), csrf)) throw new ErroHttp(403, 'Sessão expirada. Recarregue a página.');
+    };
 
+    // ----- APIs do painel (JSON) -----
+    if (caminho === '/midias' && metodo === 'POST') {
+      exigirCsrfCabecalho();
+      const buf = await lerCorpo(req, 300 * 1024 * 1024);
+      try {
+        const m = await midias.salvar(buf, { finalidade: url.searchParams.get('finalidade') === 'capa' ? 'capa' : 'feed', nomeOriginal: url.searchParams.get('nome') });
+        banco.log('painel', 'upload_midia', null, { id: m.id });
+        json(res, 200, { id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), miniatura: m.miniatura ? midias.urlPublica(m.miniatura) : null, largura: m.largura, altura: m.altura });
+      } catch (e) {
+        json(res, 422, { erro: (e as Error).message });
+      }
+      return;
+    }
+
+    const mMini = /^\/midias\/(\d+)\/miniatura$/.exec(caminho);
+    if (mMini && metodo === 'POST') {
+      exigirCsrfCabecalho();
+      const m = banco.midia(Number(mMini[1]));
+      if (!m) { json(res, 404, { erro: 'Mídia não encontrada.' }); return; }
+      const arquivo = await midias.salvarMiniatura(await lerCorpo(req, 5 * 1024 * 1024));
+      if (arquivo) {
+        if (m.miniatura) midias.removerLocal(m.miniatura);
+        banco.atualizarMidia(m.id, { miniatura: arquivo });
+      }
+      json(res, 200, { miniatura: arquivo ? midias.urlPublica(arquivo) : null });
+      return;
+    }
+
+    if (caminho === '/api/drive/listar' && metodo === 'GET') {
+      try {
+        const pasta = url.searchParams.get('pasta') || drive.pastaBiblioteca()?.id || 'root';
+        const r = await drive.listar(pasta);
+        json(res, 200, {
+          pasta: { id: r.pasta.id, nome: r.pasta.name },
+          biblioteca: drive.pastaBiblioteca(),
+          itens: r.itens.map((i) => ({
+            id: i.id, nome: i.name,
+            tipo: i.mimeType === 'application/vnd.google-apps.folder' ? 'pasta' : i.mimeType.startsWith('video/') ? 'video' : 'imagem',
+            miniatura: i.thumbnailLink ? `/api/drive/miniatura?u=${encodeURIComponent(i.thumbnailLink)}` : null,
+          })),
+        });
+      } catch (e) {
+        json(res, e instanceof ErroDrive ? 400 : 500, { erro: (e as Error).message });
+      }
+      return;
+    }
+
+    if (caminho === '/api/drive/miniatura' && metodo === 'GET') {
+      const alvo = url.searchParams.get('u') ?? '';
+      let u: URL;
+      try { u = new URL(alvo); } catch { res.writeHead(400); res.end(); return; }
+      if (u.protocol !== 'https:' || !(u.hostname.endsWith('.googleusercontent.com') || u.hostname.endsWith('.google.com'))) { res.writeHead(400); res.end(); return; }
+      try {
+        const r = await drive.buscarMiniatura(u.toString());
+        res.writeHead(200, { 'Content-Type': r.tipo, 'Cache-Control': 'private, max-age=3600' });
+        res.end(r.dados);
+      } catch {
+        res.writeHead(404); res.end();
+      }
+      return;
+    }
+
+    if (caminho === '/api/drive/importar' && metodo === 'POST') {
+      exigirCsrfCabecalho();
+      try {
+        const corpo = JSON.parse((await lerCorpo(req, 100_000)).toString('utf8'));
+        const ids = Array.isArray(corpo.ids) ? corpo.ids.map(String).slice(0, 10) : [];
+        const r = await importarDoDrive(drive, midias, banco, ids, corpo.finalidade === 'capa' ? 'capa' : 'feed');
+        json(res, 200, { midias: r });
+      } catch (e) {
+        json(res, 422, { erro: (e as Error).message });
+      }
+      return;
+    }
+
+    if (caminho === '/api/drive/biblioteca' && metodo === 'POST') {
+      exigirCsrfCabecalho();
+      try {
+        const corpo = JSON.parse((await lerCorpo(req, 10_000)).toString('utf8'));
+        const nome = await drive.definirBiblioteca(String(corpo.id ?? ''));
+        banco.log('painel', 'drive_biblioteca', null, { nome });
+        json(res, 200, { nome });
+      } catch (e) {
+        json(res, 422, { erro: (e as Error).message });
+      }
+      return;
+    }
+
+    // ----- Google OAuth -----
+    if (caminho === '/google/conectar' && metodo === 'GET') {
+      try {
+        const state = idAleatorio(24);
+        res.writeHead(303, { Location: drive.urlAutorizacao(state), 'Set-Cookie': cookie('google_state', state, 600, 'Lax') });
+        res.end();
+      } catch (e) {
+        redirecionar(res, comMensagem('/configuracoes', 'erro', (e as Error).message));
+      }
+      return;
+    }
+
+    // ----- formulários (CSRF no corpo) -----
     let form: URLSearchParams | null = null;
-    if (metodo === 'POST' && caminho !== '/midias') {
+    if (metodo === 'POST') {
       conferirOrigem(req);
       form = new URLSearchParams((await lerCorpo(req, 200_000)).toString('utf8'));
       if (!iguaisSeguro(form.get('csrf') ?? '', csrf)) throw new ErroHttp(403, 'Sessão expirada. Recarregue a página.');
@@ -217,15 +406,23 @@ export function criarServidor(d: Deps): Server {
       return m ? Number(m[1]) : null;
     };
 
-    // Fila
-    if (caminho === '/' && metodo === 'GET') {
-      const agora = Date.now();
-      const comp = (s: Parameters<typeof banco.listarPosts>[0]) => banco.listarPosts(s).map((p) => servico.completo(p));
+    if (caminho === '/' && metodo === 'GET') { redirecionar(res, '/calendario'); return; }
+
+    if (caminho === '/calendario' && metodo === 'GET') {
+      const cal = montarCalendario(url);
+      html(res, 200, paginaCalendario({
+        ...cal, pendentes: pendentes(), erros: banco.listarPosts({ status: ['erro'] }).length,
+        fuso: config.fuso, csrf, aviso, erro: erroMsg,
+      }));
+      return;
+    }
+
+    if (caminho === '/fila' && metodo === 'GET') {
       html(res, 200, paginaFila({
         aguardando: comp({ status: ['aguardando_aprovacao', 'rascunho'] }),
         proximos: comp({ status: ['aprovado', 'publicando'] }),
         erros: comp({ status: ['erro'] }),
-        recentes: comp({ status: ['publicado'], de: new Date(agora - 14 * 86400_000).toISOString() }).reverse().slice(0, 12),
+        recentes: comp({ status: ['publicado'], de: new Date(Date.now() - 14 * 86400_000).toISOString() }).reverse().slice(0, 12),
         fuso: config.fuso, csrf,
         tokenStatus: banco.getConfig('token_status'), tokenErro: banco.getConfig('token_erro'),
         aviso, erro: erroMsg,
@@ -241,37 +438,33 @@ export function criarServidor(d: Deps): Server {
       for (const p of lista) {
         try { servico.aprovar(p.id); ok++; } catch (e) { falhas.push(`#${p.id}: ${(e as Error).message}`); }
       }
+      const voltar = String(req.headers.referer ?? '').includes('/fila') ? '/fila' : '/calendario';
       const texto = `${ok} post(s) aprovado(s).`;
-      redirecionar(res, falhas.length ? comMensagem(comMensagem('/', 'aviso', texto), 'erro', `Não aprovados: ${falhas.join(' | ')}`) : comMensagem('/', 'aviso', texto));
-      return;
-    }
-
-    // Upload de mídia (corpo cru, enviado pelo editor.js)
-    if (caminho === '/midias' && metodo === 'POST') {
-      conferirOrigem(req);
-      if (!iguaisSeguro(String(req.headers['x-csrf'] ?? ''), csrf)) throw new ErroHttp(403, 'Sessão expirada. Recarregue a página.');
-      const buf = await lerCorpo(req, 300 * 1024 * 1024);
-      try {
-        const m = await midias.salvar(buf);
-        banco.log('painel', 'upload_midia', null, { id: m.id });
-        json(res, 200, { id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), largura: m.largura, altura: m.altura });
-      } catch (e) {
-        json(res, 422, { erro: (e as Error).message });
-      }
+      redirecionar(res, falhas.length ? comMensagem(comMensagem(voltar, 'aviso', texto), 'erro', `Não aprovados: ${falhas.join(' | ')}`) : comMensagem(voltar, 'aviso', texto));
       return;
     }
 
     if (caminho === '/posts/novo' && metodo === 'GET') {
-      html(res, 200, paginaEditor({ post: null, fuso: config.fuso, csrf, erro: erroMsg, aviso }));
+      const data = url.searchParams.get('data');
+      html(res, 200, paginaEditor({
+        post: null, fuso: config.fuso, csrf, dataInicial: /^\d{4}-\d{2}-\d{2}$/.test(data ?? '') ? data : null,
+        driveConectado: drive.conectado, erro: erroMsg, aviso, pendentes: pendentes(),
+      }));
       return;
     }
 
-    const dadosForm = (f: URLSearchParams) => ({
-      tipo: f.get('tipo') ?? 'carrossel',
-      legenda: (f.get('legenda') ?? '').replace(/\r\n/g, '\n'),
-      agendado_para: f.get('agendado_para') ? deInputLocal(f.get('agendado_para') as string, config.fuso) : null,
-      midia_ids: (f.get('midia_ids') ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0),
-    });
+    const dadosForm = (f: URLSearchParams) => {
+      const capa = Number(f.get('capa_midia_id') || 0);
+      const quadro = f.get('thumb_offset_ms');
+      return {
+        tipo: 'auto',
+        legenda: (f.get('legenda') ?? '').replace(/\r\n/g, '\n'),
+        agendado_para: f.get('agendado_para') ? deInputLocal(f.get('agendado_para') as string, config.fuso) : null,
+        midia_ids: (f.get('midia_ids') ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0),
+        capa_midia_id: Number.isInteger(capa) && capa > 0 ? capa : null,
+        thumb_offset_ms: quadro !== null && quadro !== '' && Number.isFinite(Number(quadro)) ? Math.max(0, Math.round(Number(quadro))) : null,
+      };
+    };
 
     if (caminho === '/posts' && metodo === 'POST' && form) {
       try {
@@ -288,10 +481,10 @@ export function criarServidor(d: Deps): Server {
     if (id !== null) {
       if (metodo === 'GET') {
         try {
-          html(res, 200, paginaEditor({ post: servico.obter(id), fuso: config.fuso, csrf, erro: erroMsg, aviso }));
+          html(res, 200, paginaEditor({ post: servico.obter(id), fuso: config.fuso, csrf, driveConectado: drive.conectado, erro: erroMsg, aviso, pendentes: pendentes() }));
         } catch (e) {
           if (!(e instanceof ErroRegra)) throw e;
-          redirecionar(res, comMensagem('/', 'erro', e.message));
+          redirecionar(res, comMensagem('/calendario', 'erro', e.message));
         }
         return;
       }
@@ -314,10 +507,11 @@ export function criarServidor(d: Deps): Server {
     ] as const) {
       id = idDe(new RegExp(`^/posts/(\\d+)/${acao}$`));
       if (id !== null && metodo === 'POST') {
-        const voltar = String(req.headers.referer ?? '').includes(`/posts/${id}`) ? `/posts/${id}` : '/';
+        const ref = String(req.headers.referer ?? '');
+        const voltar = ref.includes(`/posts/${id}`) ? `/posts/${id}` : ref.includes('/fila') ? '/fila' : '/calendario';
         try {
           fn(id);
-          redirecionar(res, comMensagem(acao === 'cancelar' ? '/' : voltar, 'aviso', msgOk));
+          redirecionar(res, comMensagem(acao === 'cancelar' ? '/calendario' : voltar, 'aviso', msgOk));
         } catch (e) {
           if (!(e instanceof ErroRegra)) throw e;
           redirecionar(res, comMensagem(voltar, 'erro', e.message));
@@ -330,7 +524,7 @@ export function criarServidor(d: Deps): Server {
       html(res, 200, paginaMetricas({
         posts: banco.metricasPosts(null, 100),
         conta: banco.metricasConta(new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10)),
-        csrf, aviso, erro: erroMsg, fuso: config.fuso,
+        csrf, aviso, erro: erroMsg, fuso: config.fuso, pendentes: pendentes(),
       }));
       return;
     }
@@ -348,8 +542,31 @@ export function criarServidor(d: Deps): Server {
       return;
     }
 
+    if (caminho === '/configuracoes' && metodo === 'GET') {
+      html(res, 200, paginaConfiguracoes({
+        csrf, aviso, erro: erroMsg, pendentes: pendentes(),
+        drive: { configurado: drive.configurado, conectado: drive.conectado, email: banco.getConfig('google_email'), biblioteca: drive.pastaBiblioteca(), redirectUri: drive.redirectUri },
+        token: { status: banco.getConfig('token_status'), conferidoEm: banco.getConfig('token_conferido_em'), erro: banco.getConfig('token_erro') },
+        baseUrl: config.baseUrl, horarios: config.horariosPadrao, fuso: config.fuso,
+      }));
+      return;
+    }
+
+    if (caminho === '/acoes/token' && metodo === 'POST') {
+      const t = await rotinas.conferirToken();
+      redirecionar(res, comMensagem('/configuracoes', t.ok ? 'aviso' : 'erro', t.mensagem));
+      return;
+    }
+
+    if (caminho === '/google/desconectar' && metodo === 'POST') {
+      drive.desconectar();
+      banco.log('painel', 'drive_desconectado', null);
+      redirecionar(res, comMensagem('/configuracoes', 'aviso', 'Google Drive desconectado.'));
+      return;
+    }
+
     if (caminho === '/sair' && metodo === 'POST') {
-      redirecionar(res, '/login', { 'Set-Cookie': cookieSessao('', 0) });
+      redirecionar(res, '/login', { 'Set-Cookie': cookie('sessao', '', 0) });
       return;
     }
 
