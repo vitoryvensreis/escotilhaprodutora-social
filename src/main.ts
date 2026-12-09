@@ -8,7 +8,7 @@ import { Rotinas } from './rotinas.ts';
 import { Servico } from './servico.ts';
 import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
-import { Drive, arquivarPublicados } from './drive.ts';
+import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive } from './drive.ts';
 import { Avisos } from './whatsapp.ts';
 
 const config = carregarConfig();
@@ -24,6 +24,12 @@ const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
 const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: config.googleClientSecret, baseUrl: config.baseUrl, segredo: config.segredoSessao });
 const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
+
+// Cada arquivo novo ganha cópia no Drive logo depois do envio; a cada 10 min tenta de novo o que falhou.
+const sincronizarDrive = filaDrive(() => enviarPendentesAoDrive(drive, midias, banco, config.fuso));
+midias.aoSalvar = sincronizarDrive;
+setInterval(sincronizarDrive, 10 * 60_000);
+sincronizarDrive();
 
 // 4h: guarda no Drive o que foi publicado há mais de um dia e libera espaço na VPS.
 rotinas.adicionar('ultimo_arquivo_drive', 4, () => arquivarPublicados(drive, midias, banco, config.fuso));

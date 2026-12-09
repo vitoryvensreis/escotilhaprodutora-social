@@ -61,6 +61,8 @@ export function dimensoesJpeg(buf: Buffer): { largura: number; altura: number } 
 }
 
 export class Midias {
+  // Chamado depois de cada arquivo novo (o main liga ao envio para o Drive).
+  aoSalvar: () => void = () => {};
   dir: string;
   banco: Banco;
   baseUrl: string;
@@ -124,6 +126,7 @@ export class Midias {
       writeFileSync(this.caminho(arquivo), buf);
       if (finalidade === 'capa') throw new Error('A capa precisa ser uma imagem.');
       const id = this.banco.criarMidia({ arquivo, tipo: 'video', largura: null, altura: null, ...extras });
+      this.aoSalvar();
       return { id, arquivo, tipo: 'video', largura: null, altura: null, miniatura: null };
     }
 
@@ -149,6 +152,7 @@ export class Midias {
     writeFileSync(this.caminho(arquivo), jpeg);
     const miniatura = sharp ? await this.salvarMiniatura(jpeg) : null;
     const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura, miniatura, ...extras });
+    this.aoSalvar();
     return { id, arquivo, tipo: 'imagem', largura, altura, miniatura };
   }
 
@@ -183,6 +187,7 @@ export class Midias {
     writeFileSync(this.caminho(arquivo), r.data);
     const miniatura = await this.salvarMiniatura(r.data);
     const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura: W, altura: H, miniatura, finalidade: 'story' });
+    this.aoSalvar();
     return { id, arquivo };
   }
 

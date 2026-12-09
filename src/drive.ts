@@ -1,7 +1,7 @@
 // Google Drive: biblioteca de mídias (escolher arquivos no painel) e arquivo dos publicados.
 // Login OAuth da sua conta Google; o refresh token fica cifrado no banco.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import type { Banco } from './db.ts';
 import type { Midias } from './midias.ts';
 import { agoraIso, partesNoFuso } from './util.ts';
@@ -260,6 +260,51 @@ export async function importarDoDrive(drive: Drive, midias: Midias, banco: Banco
     resultado.push({ id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), url_miniatura: midias.urlMiniatura(salvo), nome: info.name });
   }
   return resultado;
+}
+
+// Todo arquivo que entra no painel (computador, Hermes, Claude) ganha uma cópia no Drive logo depois do envio,
+// em "Enviados pelo Social/AAAA-MM" dentro da pasta da biblioteca. O que veio do Drive não sobe de novo.
+export async function enviarPendentesAoDrive(drive: Drive, midias: Midias, banco: Banco, fuso: string): Promise<number> {
+  const biblioteca = drive.pastaBiblioteca();
+  if (!drive.conectado || !biblioteca) return 0;
+  const linhas = banco.db.prepare(`
+    SELECT * FROM midias
+    WHERE drive_file_id IS NULL AND local_removido = 0 AND NOT (finalidade = 'story' AND tipo = 'video')
+    ORDER BY id LIMIT 50`).all() as any[];
+  if (!linhas.length) return 0;
+  let raiz = banco.getConfig('drive_pasta_enviados');
+  if (!raiz) {
+    raiz = await drive.garantirPasta('Enviados pelo Social', biblioteca.id);
+    banco.setConfig('drive_pasta_enviados', raiz);
+  }
+  let enviados = 0;
+  for (const m of linhas) {
+    if (!existsSync(midias.caminho(m.arquivo))) continue;
+    const p = partesNoFuso(new Date(m.criado_em ?? Date.now()), fuso);
+    const pastaMes = await drive.garantirPasta(`${p.ano}-${p.mes}`, raiz);
+    const ext = m.tipo === 'video' ? 'mp4' : 'jpg';
+    const base = String(m.nome_original ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 60);
+    const nome = `${p.ano}-${p.mes}-${p.dia} midia ${m.id}${m.finalidade !== 'feed' ? ` ${m.finalidade}` : ''}${base ? ` ${base}` : ''}.${ext}`;
+    const env = await drive.enviar(readFileSync(midias.caminho(m.arquivo)), nome, m.tipo === 'video' ? 'video/mp4' : 'image/jpeg', pastaMes);
+    banco.atualizarMidia(m.id, { drive_file_id: env.id, drive_link: env.webViewLink });
+    enviados++;
+  }
+  banco.log('sistema', 'enviar_drive', null, { enviados });
+  return enviados;
+}
+
+// Roda o envio ao Drive um de cada vez; pedidos que chegam durante um envio viram uma nova rodada no fim.
+export function filaDrive(fn: () => Promise<unknown>): () => void {
+  let rodando = false;
+  let denovo = false;
+  const rodar = async (): Promise<void> => {
+    if (rodando) { denovo = true; return; }
+    rodando = true;
+    try { await fn(); } catch (e) { console.error('[drive]', e); }
+    rodando = false;
+    if (denovo) { denovo = false; await rodar(); }
+  };
+  return () => { rodar(); };
 }
 
 // Depois de publicado: guarda no Drive o que ainda não está lá e apaga o arquivo da VPS.

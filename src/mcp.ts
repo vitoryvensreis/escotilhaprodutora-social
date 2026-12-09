@@ -112,7 +112,9 @@ export class ServidorMcp {
           if (a.url) buf = await this.midias.baixar(String(a.url));
           else if (a.base64) buf = Buffer.from(String(a.base64).replace(/^data:[^,]+,/, ''), 'base64');
           else throw new ErroRegra('Informe url ou base64.');
-          const m = await this.midias.salvar(buf, { finalidade: a.finalidade === 'capa' ? 'capa' : 'feed' });
+          // Link de arquivo que já está no Drive: guarda o id para não subir uma cópia.
+          const idDrive = a.url ? /(?:googleusercontent\.com\/d\/|drive\.google\.com\/(?:file\/d\/|uc\?(?:export=\w+&)?id=))([\w-]{20,})/.exec(String(a.url))?.[1] ?? null : null;
+          const m = await this.midias.salvar(buf, { finalidade: a.finalidade === 'capa' ? 'capa' : 'feed', driveFileId: idDrive });
           return { id: m.id, tipo: m.tipo, url: this.midias.urlPublica(m.arquivo), largura: m.largura, altura: m.altura };
         },
       },

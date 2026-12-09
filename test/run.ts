@@ -13,7 +13,7 @@ import { Rotinas } from '../src/rotinas.ts';
 import { Servico } from '../src/servico.ts';
 import { ServidorMcp } from '../src/mcp.ts';
 import { criarServidor } from '../src/web/servidor.ts';
-import { Drive, importarDoDrive, arquivarPublicados } from '../src/drive.ts';
+import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive } from '../src/drive.ts';
 import { existsSync } from 'node:fs';
 import { deInputLocal, paraInputLocal, gerarHashSenha, conferirSenha } from '../src/util.ts';
 import type { Config } from '../src/config.ts';
@@ -435,6 +435,19 @@ await caso('drive: conectar, listar, importar e arquivar publicados', async () =
   assert.ok(banco.midia(local.id)!.drive_file_id?.startsWith('up'));
   assert.ok(existsSync(midias.caminho(banco.midia(local.id)!.miniatura!)), 'miniatura continua para o painel');
   assert.equal(google.tokens.filter((t) => t === 'refresh_token').length >= 0, true);
+});
+
+await caso('drive: todo arquivo enviado ganha cópia no Drive logo depois', async () => {
+  const up = await (await fetch(`${base}/midias?nome=minha%20arte.png`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) })).json();
+  const antes = google.uploads.length;
+  const n = await enviarPendentesAoDrive(drive, midias, banco, config.fuso);
+  assert.ok(n >= 1);
+  assert.ok(google.pastasCriadas.includes('Enviados pelo Social'));
+  const m = banco.midia(up.id)!;
+  assert.ok(m.drive_file_id?.startsWith('up'), 'upload do painel foi para o Drive');
+  assert.ok(google.uploads.slice(antes).some((u) => u.nome.includes(`midia ${up.id}`) && u.nome.includes('minha arte')));
+  assert.ok(existsSync(midias.caminho(m.arquivo)), 'continua na VPS até publicar');
+  assert.equal(await enviarPendentesAoDrive(drive, midias, banco, config.fuso), 0, 'não sobe de novo');
 });
 
 await caso('stories: escolher stories no painel, montar imagem 9:16 e publicar como STORIES', async () => {
