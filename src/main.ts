@@ -8,7 +8,7 @@ import { Rotinas } from './rotinas.ts';
 import { Servico } from './servico.ts';
 import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
-import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, liberarLocais } from './drive.ts';
+import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, guardarEnviado, liberarLocais } from './drive.ts';
 import { Avisos } from './whatsapp.ts';
 
 const config = carregarConfig();
@@ -25,14 +25,16 @@ const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: 
 const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 
-// Cada arquivo novo ganha cópia no Drive logo depois do envio; a cada 10 min tenta de novo o que falhou.
-// Depois da cópia confirmada, o arquivo sai da VPS e passa a ser buscado no Drive.
+// Arquivos novos vão direto para o Drive (nada é gravado na VPS). Se o Drive falhar na hora, o arquivo
+// fica na VPS e a cada 10 min tenta subir de novo; depois da cópia confirmada, sai da VPS.
 const sincronizarDrive = filaDrive(async () => {
   await enviarPendentesAoDrive(drive, midias, banco, config.fuso);
   liberarLocais(drive, midias, banco);
 });
 midias.aoSalvar = sincronizarDrive;
 midias.buscarNoDrive = (id) => drive.baixar(id);
+midias.guardarNoDrive = (buf, m) => guardarEnviado(drive, banco, config.fuso, buf, m);
+midias.miniaturaDoDrive = (id) => drive.miniaturaDoArquivo(id);
 setInterval(sincronizarDrive, 10 * 60_000);
 sincronizarDrive();
 

@@ -182,6 +182,15 @@ export class Drive {
     return { dados: Buffer.from(await resp.arrayBuffer()), tipo: resp.headers.get('content-type') ?? 'image/jpeg' };
   }
 
+  // Miniatura que o Drive gera (imagens e vídeos). null enquanto o Drive ainda não gerou.
+  async miniaturaDoArquivo(id: string): Promise<Buffer | null> {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ErroDrive('Arquivo inválido.');
+    const info = await this.api('GET', `/files/${id}`, { fields: 'thumbnailLink', supportsAllDrives: 'true' });
+    if (!info.thumbnailLink) return null;
+    const link = String(info.thumbnailLink).replace(/=s\d+$/, '=s640');
+    try { return (await this.buscarMiniatura(link)).dados; } catch { return null; }
+  }
+
   async info(id: string): Promise<ItemDrive & { parents?: string[] }> {
     return this.api('GET', `/files/${id}`, { fields: 'id,name,mimeType,size,webViewLink,parents', supportsAllDrives: 'true' });
   }
@@ -249,6 +258,7 @@ export class Drive {
     this.banco.setConfig('drive_pasta_biblioteca', info.id);
     this.banco.setConfig('drive_pasta_biblioteca_nome', info.name);
     this.banco.setConfig('drive_pasta_arquivo', null);
+    this.banco.setConfig('drive_pasta_enviados', null);
     return info.name;
   }
 }
@@ -257,7 +267,7 @@ export class Drive {
 export async function importarDoDrive(drive: Drive, midias: Midias, banco: Banco, ids: string[], finalidade: 'feed' | 'capa' = 'feed') {
   const resultado: { id: number; tipo: string; url: string; url_miniatura: string | null; nome: string }[] = [];
   for (const fileId of ids) {
-    const existente = banco.db.prepare('SELECT * FROM midias WHERE drive_file_id = ? AND post_id IS NULL AND local_removido = 0 AND finalidade = ? ORDER BY id DESC LIMIT 1')
+    const existente = banco.db.prepare('SELECT * FROM midias WHERE drive_file_id = ? AND post_id IS NULL AND finalidade = ? ORDER BY id DESC LIMIT 1')
       .get(fileId, finalidade) as any;
     if (existente) {
       resultado.push({ id: existente.id, tipo: existente.tipo, url: midias.urlPublica(existente.arquivo), url_miniatura: midias.urlMiniatura(existente), nome: existente.nome_original ?? '' });
@@ -272,39 +282,70 @@ export async function importarDoDrive(drive: Drive, midias: Midias, banco: Banco
   return resultado;
 }
 
-// Todo arquivo que entra no painel (computador, Hermes, Claude) ganha uma cópia no Drive logo depois do envio,
-// em "Enviados pelo Social/AAAA-MM" dentro da pasta da biblioteca. O que veio do Drive não sobe de novo.
-export async function enviarPendentesAoDrive(drive: Drive, midias: Midias, banco: Banco, fuso: string): Promise<number> {
+// Pastas "Enviados pelo Social/AAAA-MM" já encontradas (promessa: dois envios juntos não criam a pasta duas vezes).
+const pastasMes = new Map<string, Promise<string>>();
+
+function nomeNoDrive(m: { id: number; tipo: string; finalidade: string; nome_original: string | null; criado_em: string | null }, fuso: string): string {
+  const p = partesNoFuso(new Date(m.criado_em ?? Date.now()), fuso);
+  const ext = m.tipo === 'video' ? 'mp4' : 'jpg';
+  const base = String(m.nome_original ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 60);
+  return `${p.ano}-${p.mes}-${p.dia} midia ${m.id}${m.finalidade !== 'feed' ? ` ${m.finalidade}` : ''}${base ? ` ${base}` : ''}.${ext}`;
+}
+
+// Guarda um arquivo novo em "Enviados pelo Social/AAAA-MM" dentro da pasta da biblioteca.
+// null quando o Drive não está conectado ou a biblioteca não foi escolhida (aí o arquivo fica na VPS por enquanto).
+export async function guardarEnviado(drive: Drive, banco: Banco, fuso: string, buf: Buffer,
+  m: { id: number; tipo: string; finalidade: string; nome_original: string | null; criado_em: string | null }): Promise<{ id: string; webViewLink: string | null } | null> {
   const biblioteca = drive.pastaBiblioteca();
-  if (!drive.conectado || !biblioteca) return 0;
-  const linhas = banco.db.prepare(`
-    SELECT * FROM midias
-    WHERE drive_file_id IS NULL AND local_removido = 0 AND NOT (finalidade = 'story' AND tipo = 'video')
-    ORDER BY id LIMIT 50`).all() as any[];
-  if (!linhas.length) return 0;
+  if (!drive.conectado || !biblioteca) return null;
   let raiz = banco.getConfig('drive_pasta_enviados');
   if (!raiz) {
     raiz = await drive.garantirPasta('Enviados pelo Social', biblioteca.id);
     banco.setConfig('drive_pasta_enviados', raiz);
   }
+  const p = partesNoFuso(new Date(m.criado_em ?? Date.now()), fuso);
+  const chave = `${raiz}/${p.ano}-${p.mes}`;
+  let pasta = pastasMes.get(chave);
+  if (!pasta) {
+    pasta = drive.garantirPasta(`${p.ano}-${p.mes}`, raiz);
+    pastasMes.set(chave, pasta);
+    pasta.catch(() => pastasMes.delete(chave));
+  }
+  return drive.enviar(buf, nomeNoDrive(m, fuso), m.tipo === 'video' ? 'video/mp4' : 'image/jpeg', await pasta);
+}
+
+// O que precisou ficar na VPS (Drive fora do ar ou desconectado na hora do envio) sobe para o Drive aqui.
+export async function enviarPendentesAoDrive(drive: Drive, midias: Midias, banco: Banco, fuso: string): Promise<number> {
+  if (!drive.conectado || !drive.pastaBiblioteca()) return 0;
+  const linhas = banco.db.prepare(`
+    SELECT * FROM midias
+    WHERE drive_file_id IS NULL AND local_removido = 0 AND NOT (finalidade = 'story' AND tipo = 'video')
+    ORDER BY id LIMIT 50`).all() as any[];
   let enviados = 0;
   for (const m of linhas) {
     if (!existsSync(midias.caminho(m.arquivo))) continue;
-    const p = partesNoFuso(new Date(m.criado_em ?? Date.now()), fuso);
-    const pastaMes = await drive.garantirPasta(`${p.ano}-${p.mes}`, raiz);
-    const ext = m.tipo === 'video' ? 'mp4' : 'jpg';
-    const base = String(m.nome_original ?? '').replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 60);
-    const nome = `${p.ano}-${p.mes}-${p.dia} midia ${m.id}${m.finalidade !== 'feed' ? ` ${m.finalidade}` : ''}${base ? ` ${base}` : ''}.${ext}`;
-    const env = await drive.enviar(readFileSync(midias.caminho(m.arquivo)), nome, m.tipo === 'video' ? 'video/mp4' : 'image/jpeg', pastaMes);
+    const env = await guardarEnviado(drive, banco, fuso, readFileSync(midias.caminho(m.arquivo)), m);
+    if (!env) break;
     banco.atualizarMidia(m.id, { drive_file_id: env.id, drive_link: env.webViewLink });
     enviados++;
   }
-  banco.log('sistema', 'enviar_drive', null, { enviados });
+  // Miniaturas antigas guardadas na VPS: a de vídeo vai para o Drive; a de imagem é apagada (o painel gera da própria imagem).
+  const minis = banco.db.prepare(`SELECT * FROM midias WHERE miniatura IS NOT NULL AND miniatura NOT LIKE 'drive:%' AND drive_file_id IS NOT NULL LIMIT 200`).all() as any[];
+  for (const m of minis) {
+    let novo: string | null = null;
+    if (m.tipo === 'video' && midias.existe(m.miniatura)) {
+      const env = await guardarEnviado(drive, banco, fuso, readFileSync(midias.caminho(m.miniatura)), { ...m, tipo: 'imagem', finalidade: 'miniatura' });
+      if (!env) break;
+      novo = `drive:${env.id}`;
+    }
+    midias.removerLocal(m.miniatura);
+    banco.atualizarMidia(m.id, { miniatura: novo });
+  }
+  if (enviados || minis.length) banco.log('sistema', 'enviar_drive', null, { enviados, miniaturas: minis.length });
   return enviados;
 }
 
 // Com a cópia confirmada no Drive, o arquivo sai da VPS: o painel passa a buscar no Drive quando precisar.
-// Fica só a miniatura (leve) para as telas do painel.
 export function liberarLocais(drive: Drive, midias: Midias, banco: Banco): number {
   if (!drive.conectado || !drive.pastaBiblioteca()) return 0;
   const linhas = banco.db.prepare(`SELECT id, arquivo FROM midias WHERE drive_file_id IS NOT NULL AND local_removido = 0`).all() as { id: number; arquivo: string }[];

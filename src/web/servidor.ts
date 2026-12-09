@@ -114,22 +114,6 @@ function somarDias(s: string, n: number): string { const d = dataUtc(s); d.setUT
 export function criarServidor(d: Deps): Server {
   const { config, banco, servico, mcp, midias, rotinas, drive } = d;
   const tentativasLogin = new Map<string, { n: number; ate: number }>();
-  // Imagens buscadas no Drive ficam um tempo na memória (até ~60 MB) para o painel e a Meta não baixarem de novo.
-  const cacheImagens = new Map<string, Buffer>();
-  let cacheBytes = 0;
-  const imagemDoDrive = async (id: string): Promise<Buffer> => {
-    const guardada = cacheImagens.get(id);
-    if (guardada) { cacheImagens.delete(id); cacheImagens.set(id, guardada); return guardada; }
-    const jpeg = await midias.paraJpeg(await (drive as Drive).baixar(id));
-    cacheImagens.set(id, jpeg);
-    cacheBytes += jpeg.length;
-    while (cacheBytes > 60 * 1024 * 1024 && cacheImagens.size > 1) {
-      const [k, v] = cacheImagens.entries().next().value as [string, Buffer];
-      cacheImagens.delete(k);
-      cacheBytes -= v.length;
-    }
-    return jpeg;
-  };
   const seguro = () => config.baseUrl.startsWith('https://');
 
   const criarSessao = (): string => {
@@ -244,7 +228,7 @@ export function criarServidor(d: Deps): Server {
       if (!m?.drive_file_id || !drive?.conectado) { res.writeHead(404); res.end(); return; }
       try {
         if (m.tipo === 'imagem') {
-          const jpeg = await imagemDoDrive(m.drive_file_id);
+          const jpeg = await midias.lerImagem(m);
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
           res.end(metodo === 'HEAD' ? undefined : jpeg);
           return;
@@ -258,6 +242,23 @@ export function criarServidor(d: Deps): Server {
       } catch (e) {
         banco.log('sistema', 'falha_midia_drive', null, { arquivo, msg: (e as Error).message });
         res.writeHead(502); res.end();
+      }
+      return;
+    }
+
+    // Miniatura gerada na hora (do Drive ou do arquivo) e guardada só na memória.
+    if (caminho.startsWith('/miniatura/') && (metodo === 'GET' || metodo === 'HEAD')) {
+      const arquivo = caminho.slice('/miniatura/'.length);
+      const m = /^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo) ? banco.midiaPorArquivo(arquivo) : undefined;
+      if (!m) { res.writeHead(404); res.end(); return; }
+      try {
+        const mini = await midias.miniatura(m);
+        if (!mini) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': mini.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+        res.end(metodo === 'HEAD' ? undefined : mini);
+      } catch (e) {
+        banco.log('sistema', 'falha_miniatura', null, { arquivo, msg: (e as Error).message });
+        res.writeHead(502, { 'Cache-Control': 'no-store' }); res.end();
       }
       return;
     }
@@ -341,7 +342,7 @@ export function criarServidor(d: Deps): Server {
       try {
         const m = await midias.salvar(buf, { finalidade: url.searchParams.get('finalidade') === 'capa' ? 'capa' : 'feed', nomeOriginal: url.searchParams.get('nome') });
         banco.log('painel', 'upload_midia', null, { id: m.id });
-        json(res, 200, { id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), miniatura: m.miniatura ? midias.urlPublica(m.miniatura) : null, largura: m.largura, altura: m.altura });
+        json(res, 200, { id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), miniatura: m.tipo === 'imagem' ? midias.urlMiniatura(banco.midia(m.id)!) : null, largura: m.largura, altura: m.altura });
       } catch (e) {
         json(res, 422, { erro: (e as Error).message });
       }
@@ -353,12 +354,12 @@ export function criarServidor(d: Deps): Server {
       exigirCsrfCabecalho();
       const m = banco.midia(Number(mMini[1]));
       if (!m) { json(res, 404, { erro: 'Mídia não encontrada.' }); return; }
-      const arquivo = await midias.salvarMiniatura(await lerCorpo(req, 5 * 1024 * 1024));
-      if (arquivo) {
+      const valor = await midias.salvarMiniatura(await lerCorpo(req, 5 * 1024 * 1024), m);
+      if (valor) {
         if (m.miniatura) midias.removerLocal(m.miniatura);
-        banco.atualizarMidia(m.id, { miniatura: arquivo });
+        banco.atualizarMidia(m.id, { miniatura: valor });
       }
-      json(res, 200, { miniatura: arquivo ? midias.urlPublica(arquivo) : null });
+      json(res, 200, { miniatura: valor ? `${midias.urlMiniatura(banco.midia(m.id)!)}?v=${Date.now()}` : null });
       return;
     }
 

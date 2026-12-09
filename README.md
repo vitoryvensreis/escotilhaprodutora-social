@@ -33,10 +33,11 @@ Projeto separado do Deliveryzim (`cardapim`): não acessa o banco nem o código 
 ## Google Drive (biblioteca + arquivo)
 
 - Conecte em Configurações → Conectar Google Drive e escolha a pasta da biblioteca (ex.: `Post-Deliveryzim`).
-- No editor, "Escolher do Drive" copia o arquivo para a VPS só enquanto o post está na fila.
-- Todo arquivo enviado pelo computador, pelo Hermes ou pelo Claude ganha uma cópia no Drive logo depois do envio, em `Enviados pelo Social/AAAA-MM` (o que já veio do Drive não sobe de novo; falhas são tentadas de novo a cada 10 minutos).
-- Assim que a cópia no Drive é confirmada, o arquivo sai da VPS (fica só a miniatura). O link `/midia/...` continua o mesmo: o painel busca o arquivo no Drive na hora, converte imagem para JPEG (exigência do Instagram) e repassa vídeo em pedaços. Imagens buscadas ficam um tempo na memória (até ~60 MB).
-- Se o Drive estiver desconectado, nada sai da VPS. Não apague nem mova no Drive arquivos de posts que ainda não foram publicados.
+- Com o Drive conectado, nenhum arquivo de mídia é gravado na VPS. O envio pelo computador, pelo Hermes ou pelo Claude é tratado em memória (imagem vira JPEG) e vai direto para `Enviados pelo Social/AAAA-MM` na pasta da biblioteca.
+- "Escolher do Drive" não copia nada: vídeos e JPEGs prontos (até 8 MB) apontam para o próprio arquivo do Drive; PNG/WEBP viram um JPEG novo em `Enviados pelo Social`.
+- O link `/midia/...` busca o arquivo no Drive na hora (imagem como JPEG, vídeo repassado em pedaços). Imagens ficam um tempo na memória (até ~60 MB).
+- Miniaturas (`/miniatura/...`) também não são guardadas: são geradas na hora a partir da imagem no Drive, ficam na memória (até ~20 MB) e no cache do navegador por 1 dia. Em vídeos, o quadro escolhido no editor é guardado no Drive; sem ele, usa a miniatura que o próprio Drive gera.
+- Se o Drive estiver fora do ar ou desconectado na hora do envio, o arquivo espera em `data/midia/` e sobe sozinho (tentativa a cada 10 minutos); com a cópia confirmada, sai da VPS. Não apague nem mova no Drive arquivos de posts que ainda não foram publicados.
 - Precisa de `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env` (cliente OAuth "Aplicativo da Web" com o redirecionamento `BASE_URL/google/callback`). O token de acesso fica criptografado no banco.
 
 Status de um post: `rascunho` → `aguardando_aprovacao` → `aprovado` → `publicando` → `publicado` (ou `erro`, com o motivo, ou `cancelado`).
@@ -159,7 +160,7 @@ Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
 
 ## Backup
 
-O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias da fila ficam em `data/midia/`; as publicadas são arquivadas no Drive. Para guardar fora da VPS, copie a pasta `data/` inteira.
+O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias ficam no Drive; `data/midia/` só guarda, por pouco tempo, o que não conseguiu subir. Para guardar fora da VPS, copie a pasta `data/` inteira.
 
 ## Pendências conhecidas
 

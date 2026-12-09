@@ -1,5 +1,6 @@
-// Armazena imagens e vídeos dos posts. A Meta baixa os arquivos por link público,
-// então eles ficam em DATA_DIR/midia com nomes longos e aleatórios.
+// Imagens e vídeos dos posts. Com o Drive conectado, tudo vai direto para o Drive (o arquivo é
+// tratado em memória e nada é gravado na VPS); o painel e a Meta usam um link público com nome
+// longo e aleatório, e o servidor busca o conteúdo no Drive na hora. Sem Drive, fica em DATA_DIR/midia.
 import { mkdirSync, writeFileSync, existsSync, rmSync, linkSync, copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lookup } from 'node:dns/promises';
@@ -19,7 +20,7 @@ type SharpFn = (input: Buffer | { create: { width: number; height: number; chann
   resize(o: { width?: number; height?: number; fit?: 'inside' | 'cover'; withoutEnlargement?: boolean }): ReturnType<SharpFn>;
   toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }>;
   toBuffer(): Promise<Buffer>;
-  metadata(): Promise<{ width?: number; height?: number }>;
+  metadata(): Promise<{ width?: number; height?: number; orientation?: number }>;
 };
 
 let sharpCache: SharpFn | null | undefined;
@@ -61,11 +62,46 @@ export function dimensoesJpeg(buf: Buffer): { largura: number; altura: number } 
   return null;
 }
 
+type LinhaMidia = { id: number; arquivo: string; tipo: 'imagem' | 'video'; finalidade: string; nome_original: string | null; criado_em: string };
+type MidiaLeitura = { arquivo: string; tipo: string; miniatura: string | null; drive_file_id?: string | null };
+
+// Cache em memória (o mais antigo sai primeiro quando passa do limite).
+class CacheMemoria {
+  private mapa = new Map<string, Buffer>();
+  private bytes = 0;
+  private limite: number;
+  constructor(limite: number) { this.limite = limite; }
+  pegar(k: string): Buffer | undefined {
+    const v = this.mapa.get(k);
+    if (v) { this.mapa.delete(k); this.mapa.set(k, v); }
+    return v;
+  }
+  guardar(k: string, v: Buffer): void {
+    this.esquecer(k);
+    this.mapa.set(k, v);
+    this.bytes += v.length;
+    while (this.bytes > this.limite && this.mapa.size > 1) {
+      const [chave] = this.mapa.keys();
+      this.esquecer(chave);
+    }
+  }
+  esquecer(k: string): void {
+    const v = this.mapa.get(k);
+    if (v) { this.bytes -= v.length; this.mapa.delete(k); }
+  }
+}
+
 export class Midias {
-  // Chamado depois de cada arquivo novo (o main liga ao envio para o Drive).
+  // Chamado quando um arquivo teve de ficar na VPS (o main tenta mandar ao Drive depois).
   aoSalvar: () => void = () => {};
-  // Busca no Drive um arquivo que já saiu da VPS (o main liga ao Drive).
+  // Busca um arquivo no Drive (o main liga ao Drive).
   buscarNoDrive: ((driveFileId: string) => Promise<Buffer>) | null = null;
+  // Guarda um arquivo novo no Drive; devolve null se o Drive não estiver pronto.
+  guardarNoDrive: ((buf: Buffer, m: LinhaMidia) => Promise<{ id: string; webViewLink: string | null } | null>) | null = null;
+  // Miniatura que o próprio Drive gera (usada para vídeos).
+  miniaturaDoDrive: ((driveFileId: string) => Promise<Buffer | null>) | null = null;
+  private cacheImagens = new CacheMemoria(60 * 1024 * 1024);
+  private cacheMiniaturas = new CacheMemoria(20 * 1024 * 1024);
   dir: string;
   banco: Banco;
   baseUrl: string;
@@ -89,54 +125,118 @@ export class Midias {
     return /^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo) && existsSync(this.caminho(arquivo));
   }
 
-  // Endereço para mostrar no painel: a miniatura, se houver; senão o próprio arquivo.
-  urlMiniatura(m: { arquivo: string; miniatura: string | null; tipo: string; local_removido: number }): string | null {
-    if (m.miniatura) return this.urlPublica(m.miniatura);
-    if (m.tipo === 'imagem') return this.urlPublica(m.arquivo);
+  // Endereço da miniatura para o painel. Ela não é guardada: é gerada na hora (do Drive) e fica em cache.
+  urlMiniatura(m: { arquivo: string; miniatura: string | null; tipo: string; drive_file_id?: string | null }): string | null {
+    if (m.tipo === 'imagem' || m.miniatura || m.drive_file_id || this.existe(m.arquivo)) return `${this.baseUrl}/miniatura/${m.arquivo}`;
     return null;
   }
 
   removerLocal(arquivo: string): void {
+    if (!/^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo)) return;
     rmSync(this.caminho(arquivo), { force: true });
   }
 
-  // Miniatura (largura 480) enviada pelo navegador para vídeos ou gerada aqui para imagens.
-  async salvarMiniatura(buf: Buffer): Promise<string | null> {
+  private async reduzir(buf: Buffer): Promise<Buffer | null> {
     const sharp = await carregarSharp();
-    if (!sharp) {
-      if (detectarTipo(buf) !== 'jpeg') return null;
-      const arquivo = `${idAleatorio(24)}.jpg`;
-      writeFileSync(this.caminho(arquivo), buf);
-      return arquivo;
-    }
-    const r = await sharp(buf).rotate().resize({ width: 480, withoutEnlargement: true }).flatten({ background: '#ffffff' })
-      .jpeg({ quality: 80 }).toBuffer({ resolveWithObject: true });
+    if (!sharp) return detectarTipo(buf) === 'jpeg' ? buf : null;
+    return sharp(buf).rotate().resize({ width: 480, withoutEnlargement: true }).flatten({ background: '#ffffff' }).jpeg({ quality: 80 }).toBuffer();
+  }
+
+  // Quadro do vídeo escolhido pelo navegador como miniatura: vai para o Drive ("drive:<id>").
+  // Sem Drive, fica na VPS. Devolve o valor da coluna "miniatura".
+  async salvarMiniatura(buf: Buffer, m: LinhaMidia): Promise<string | null> {
+    const mini = await this.reduzir(buf);
+    if (!mini) return null;
+    this.cacheMiniaturas.esquecer(m.arquivo);
+    const nome = { ...m, arquivo: m.arquivo.replace(/\.\w+$/, '.jpg'), finalidade: 'miniatura', tipo: 'imagem' as const };
+    const noDrive = await this.guardarNoDrive?.(mini, nome).catch(() => null);
+    if (noDrive) return `drive:${noDrive.id}`;
     const arquivo = `${idAleatorio(24)}.jpg`;
-    writeFileSync(this.caminho(arquivo), r.data);
+    writeFileSync(this.caminho(arquivo), mini);
     return arquivo;
   }
 
+  // Miniatura (480 px de largura) de uma mídia, gerada na hora e guardada só na memória.
+  async miniatura(m: MidiaLeitura): Promise<Buffer | null> {
+    const pronta = this.cacheMiniaturas.pegar(m.arquivo);
+    if (pronta) return pronta;
+    let mini: Buffer | null = null;
+    if (m.miniatura?.startsWith('drive:') && this.buscarNoDrive) mini = await this.buscarNoDrive(m.miniatura.slice(6));
+    else if (m.miniatura && this.existe(m.miniatura)) mini = readFileSync(this.caminho(m.miniatura));
+    else if (m.tipo === 'imagem') mini = await this.reduzir(await this.lerImagem(m));
+    else if (m.drive_file_id && this.miniaturaDoDrive) {
+      const doDrive = await this.miniaturaDoDrive(m.drive_file_id);
+      mini = doDrive ? await this.reduzir(doDrive) : null;
+    }
+    if (mini) this.cacheMiniaturas.guardar(m.arquivo, mini);
+    return mini;
+  }
+
+  // Imagem em JPEG (o que a Meta e o painel recebem): da VPS ou do Drive, com cache em memória.
+  async lerImagem(m: { arquivo: string; drive_file_id?: string | null }): Promise<Buffer> {
+    if (this.existe(m.arquivo)) return readFileSync(this.caminho(m.arquivo));
+    const chave = m.drive_file_id ?? m.arquivo;
+    const guardada = this.cacheImagens.pegar(chave);
+    if (guardada) return guardada;
+    const jpeg = await this.paraJpeg(await this.ler(m));
+    this.cacheImagens.guardar(chave, jpeg);
+    return jpeg;
+  }
+
+  // Cria a entrada e guarda o conteúdo: no Drive quando possível, senão na VPS (o main tenta o Drive depois).
+  private async guardar(buf: Buffer, dados: Parameters<Banco['criarMidia']>[0]): Promise<{ id: number; noDrive: boolean }> {
+    const id = this.banco.criarMidia(dados);
+    const linha = this.banco.midia(id)! as unknown as LinhaMidia;
+    let noDrive: { id: string; webViewLink: string | null } | null = null;
+    try { noDrive = (await this.guardarNoDrive?.(buf, linha)) ?? null; } catch (e) {
+      this.banco.log('sistema', 'falha_envio_drive', null, { id, msg: (e as Error).message });
+    }
+    if (noDrive) {
+      this.banco.atualizarMidia(id, { drive_file_id: noDrive.id, drive_link: noDrive.webViewLink, local_removido: 1 });
+      if (dados.tipo === 'imagem') this.cacheImagens.guardar(noDrive.id, buf);
+      return { id, noDrive: true };
+    }
+    writeFileSync(this.caminho(dados.arquivo), buf);
+    this.aoSalvar();
+    return { id, noDrive: false };
+  }
+
   // Salva um arquivo enviado. Imagens viram JPEG (exigência da Meta); vídeos ficam em MP4/MOV.
-  async salvar(buf: Buffer, op: { finalidade?: 'feed' | 'capa' | 'story'; nomeOriginal?: string | null; driveFileId?: string | null; driveLink?: string | null } = {}): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }> {
+  // O que veio do Drive e já está pronto (vídeo, ou JPEG até 8 MB sem rotação) não é copiado: a mídia aponta para o arquivo de lá.
+  async salvar(buf: Buffer, op: { finalidade?: 'feed' | 'capa' | 'story'; nomeOriginal?: string | null; driveFileId?: string | null; driveLink?: string | null } = {}): Promise<{ id: number; arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null }> {
     const finalidade = op.finalidade ?? 'feed';
-    const extras = { finalidade, nome_original: op.nomeOriginal ?? null, drive_file_id: op.driveFileId ?? null, drive_link: op.driveLink ?? null };
     const tipo = detectarTipo(buf);
     if (!tipo) throw new Error('Formato não reconhecido. Envie JPEG, PNG, WEBP ou MP4.');
+    const doDrive = (dados: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null }) => {
+      const id = this.banco.criarMidia({ ...dados, finalidade, nome_original: op.nomeOriginal ?? null, drive_file_id: op.driveFileId!, drive_link: op.driveLink ?? null });
+      this.banco.atualizarMidia(id, { local_removido: 1 });
+      if (dados.tipo === 'imagem') this.cacheImagens.guardar(op.driveFileId!, buf);
+      return { id, ...dados };
+    };
+    const extras = { finalidade, nome_original: op.nomeOriginal ?? null };
 
     if (tipo === 'mp4' || tipo === 'mov') {
       if (buf.length > LIMITE_VIDEO) throw new Error('Vídeo maior que 300 MB.');
-      const arquivo = `${idAleatorio(24)}.mp4`;
-      writeFileSync(this.caminho(arquivo), buf);
       if (finalidade === 'capa') throw new Error('A capa precisa ser uma imagem.');
-      const id = this.banco.criarMidia({ arquivo, tipo: 'video', largura: null, altura: null, ...extras });
-      this.aoSalvar();
-      return { id, arquivo, tipo: 'video', largura: null, altura: null, miniatura: null };
+      const arquivo = `${idAleatorio(24)}.mp4`;
+      const dados = { arquivo, tipo: 'video' as const, largura: null, altura: null };
+      if (op.driveFileId) return doDrive(dados);
+      const g = await this.guardar(buf, { ...dados, ...extras });
+      return { id: g.id, ...dados };
+    }
+
+    const sharp = await carregarSharp();
+    if (op.driveFileId && tipo === 'jpeg' && buf.length <= LIMITE_IMAGEM) {
+      const meta = sharp ? await sharp(buf).metadata() : null;
+      if (!meta || !meta.orientation || meta.orientation === 1) {
+        const d = meta?.width ? { largura: meta.width, altura: meta.height ?? null } : dimensoesJpeg(buf);
+        return doDrive({ arquivo: `${idAleatorio(24)}.jpg`, tipo: 'imagem', largura: d?.largura ?? null, altura: d?.altura ?? null });
+      }
     }
 
     let jpeg = buf;
     let largura: number | null = null;
     let altura: number | null = null;
-    const sharp = await carregarSharp();
     if (sharp) {
       const r = await sharp(buf).rotate().flatten({ background: '#ffffff' }).jpeg({ quality: 92, mozjpeg: true })
         .toBuffer({ resolveWithObject: true });
@@ -152,11 +252,8 @@ export class Midias {
     }
     if (jpeg.length > LIMITE_IMAGEM) throw new Error('Imagem maior que 8 MB depois de convertida.');
     const arquivo = `${idAleatorio(24)}.jpg`;
-    writeFileSync(this.caminho(arquivo), jpeg);
-    const miniatura = sharp ? await this.salvarMiniatura(jpeg) : null;
-    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura, altura, miniatura, ...extras });
-    this.aoSalvar();
-    return { id, arquivo, tipo: 'imagem', largura, altura, miniatura };
+    const g = await this.guardar(jpeg, { arquivo, tipo: 'imagem', largura, altura, ...extras });
+    return { id: g.id, arquivo, tipo: 'imagem', largura, altura };
   }
 
   // Outra entrada para o mesmo arquivo (link físico: não ocupa espaço extra).
@@ -194,7 +291,7 @@ export class Midias {
     const sharp = await carregarSharp();
     if (!sharp) throw new Error('Montar a imagem dos stories precisa da biblioteca sharp.');
     const W = 1080, H = 1920, borda = 8, sombraX = 18, sombraY = 24;
-    const base = await this.ler(origem);
+    const base = await this.lerImagem(origem);
     const ajustada = await sharp(base).resize({ width: 880, height: 1380, fit: 'inside' }).jpeg({ quality: 92 })
       .toBuffer({ resolveWithObject: true });
     const w = ajustada.info.width, h = ajustada.info.height;
@@ -208,11 +305,8 @@ export class Midias {
     const r = await sharp(Buffer.from(fundo)).composite([{ input: ajustada.data, top, left }])
       .flatten({ background: '#ff4a1c' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer({ resolveWithObject: true });
     const arquivo = `${idAleatorio(24)}.jpg`;
-    writeFileSync(this.caminho(arquivo), r.data);
-    const miniatura = await this.salvarMiniatura(r.data);
-    const id = this.banco.criarMidia({ arquivo, tipo: 'imagem', largura: W, altura: H, miniatura, finalidade: 'story' });
-    this.aoSalvar();
-    return { id, arquivo };
+    const g = await this.guardar(r.data, { arquivo, tipo: 'imagem', largura: W, altura: H, finalidade: 'story' });
+    return { id: g.id, arquivo };
   }
 
   // Baixa uma mídia de um link público (usado pelo MCP). Bloqueia endereços internos.

@@ -1,7 +1,7 @@
 // Testes de ponta a ponta com um servidor falso da API da Meta. Rodar: npm test
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -13,7 +13,7 @@ import { Rotinas } from '../src/rotinas.ts';
 import { Servico } from '../src/servico.ts';
 import { ServidorMcp } from '../src/mcp.ts';
 import { criarServidor } from '../src/web/servidor.ts';
-import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive, liberarLocais } from '../src/drive.ts';
+import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive, liberarLocais, guardarEnviado } from '../src/drive.ts';
 import { existsSync } from 'node:fs';
 import { deInputLocal, paraInputLocal, gerarHashSenha, conferirSenha } from '../src/util.ts';
 import type { Config } from '../src/config.ts';
@@ -67,7 +67,7 @@ await new Promise<void>((r) => meta.listen(0, '127.0.0.1', r));
 const metaUrl = `http://127.0.0.1:${(meta.address() as AddressInfo).port}/v25.0`;
 
 // ---------- Google falso ----------
-const google: { uploads: { nome: string; tamanho: number }[]; pastasCriadas: string[]; tokens: string[] } = { uploads: [], pastasCriadas: [], tokens: [] };
+const google: { uploads: { nome: string; tamanho: number }[]; pastasCriadas: string[]; tokens: string[]; arquivos: Map<string, Buffer>; falhar: boolean } = { uploads: [], pastasCriadas: [], tokens: [], arquivos: new Map(), falhar: false };
 const googleSrv: Server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   const partes: Buffer[] = [];
@@ -83,9 +83,15 @@ const googleSrv: Server = createServer(async (req, res) => {
   }
   if (!String(req.headers.authorization).startsWith('Bearer a')) return enviar(401, { error: { message: 'sem token' } });
   if (url.pathname === '/drive/v3/about') return enviar(200, { user: { emailAddress: 'vitor@exemplo.com' } });
+  if (url.pathname.startsWith('/thumb/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(await pngGoogle()); return; }
   if (url.pathname === '/upload/drive/v3/files' && req.method === 'POST') {
+    if (google.falhar) return enviar(503, { error: { message: 'Drive fora do ar' } });
     const nome = /"name":"([^"]+)"/.exec(corpo.toString('latin1'))?.[1] ?? '';
     google.uploads.push({ nome, tamanho: corpo.length });
+    // guarda o conteúdo (segunda parte do multipart) para poder ser lido depois
+    const fronteira = /boundary=(\S+)/.exec(String(req.headers['content-type']))![1];
+    const inicio = corpo.indexOf('\r\n\r\n', corpo.indexOf(`--${fronteira}`, 10)) + 4;
+    google.arquivos.set(`up${google.uploads.length}`, corpo.subarray(inicio, corpo.lastIndexOf(`\r\n--${fronteira}--`)));
     return enviar(200, { id: `up${google.uploads.length}`, webViewLink: `https://drive.google.com/file/d/up${google.uploads.length}/view` });
   }
   if (url.pathname === '/drive/v3/files' && req.method === 'POST') {
@@ -106,6 +112,7 @@ const googleSrv: Server = createServer(async (req, res) => {
   if (m) {
     if (url.searchParams.get('alt') === 'media') {
       if (m[1] === 'img1') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(await pngGoogle()); return; }
+      if (google.arquivos.has(m[1])) { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); res.end(google.arquivos.get(m[1])); return; }
       if (m[1] === 'vid1') {
         const v = mp4();
         const r = /bytes=(\d+)-(\d+)/.exec(String(req.headers.range ?? ''));
@@ -114,6 +121,7 @@ const googleSrv: Server = createServer(async (req, res) => {
       }
       res.writeHead(404); res.end(); return;
     }
+    if (url.searchParams.get('fields') === 'thumbnailLink') return enviar(200, m[1] === 'vid1' ? { thumbnailLink: `${googleUrl}/thumb/vid1=s220` } : {});
     if (m[1] === 'img1') return enviar(200, { id: 'img1', name: 'arte.png', mimeType: 'image/png', webViewLink: 'https://drive.google.com/file/d/img1/view' });
     if (m[1] === 'bib') return enviar(200, { id: 'bib', name: 'Post-Deliveryzim', mimeType: 'application/vnd.google-apps.folder' });
   }
@@ -142,6 +150,9 @@ const drive = new Drive(banco, {
   clientId: 'cliente', clientSecret: 'segredo', baseUrl: config.baseUrl, segredo: config.segredoSessao,
   authUrl: `${googleUrl}/auth`, tokenUrl: `${googleUrl}/token`, apiUrl: `${googleUrl}/drive/v3`, uploadUrl: `${googleUrl}/upload/drive/v3`,
 });
+midias.buscarNoDrive = (id) => drive.baixar(id);
+midias.guardarNoDrive = (buf, m) => guardarEnviado(drive, banco, config.fuso, buf, m);
+midias.miniaturaDoDrive = (id) => drive.miniaturaDoArquivo(id);
 const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 await new Promise<void>((r) => servidor.listen(0, '127.0.0.1', r));
@@ -421,47 +432,80 @@ await caso('drive: conectar, listar, importar e arquivar publicados', async () =
   const di = await imp.json();
   assert.equal(imp.status, 200, JSON.stringify(di));
   const midiaDrive = banco.midia(di.midias[0].id)!;
-  assert.equal(midiaDrive.drive_file_id, 'img1');
+  assert.ok(midiaDrive.drive_file_id?.startsWith('up'), 'PNG do Drive vira JPEG e o JPEG fica no Drive');
   assert.equal(midiaDrive.nome_original, 'arte.png');
+  assert.equal(midiaDrive.local_removido, 1);
+  assert.ok(!existsSync(midias.caminho(midiaDrive.arquivo)), 'nada gravado na VPS');
   // MCP também enxerga o Drive
   const ld = await rpc({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'listar_drive', arguments: {} } });
   assert.equal(ld.corpo.result.structuredContent.pasta.nome, 'Post-Deliveryzim');
-  // post publicado há 2 dias com uma mídia enviada pelo painel e outra vinda do Drive
+  // post publicado há 2 dias com uma mídia que ficou na VPS (Drive fora do ar no envio) e outra do Drive
+  google.falhar = true;
   const local = await midias.salvar(await png(1080, 1350));
+  google.falhar = false;
+  assert.ok(existsSync(midias.caminho(local.arquivo)), 'sem Drive, o arquivo espera na VPS');
   const id = banco.criarPost({ tipo: 'carrossel', legenda: 'antigo', agendado_para: null, status: 'publicado', criado_por: 'painel' });
   banco.definirMidiasDoPost(id, [local.id, midiaDrive.id]);
   banco.atualizarPost(id, { publicado_em: new Date(Date.now() - 2 * 86400_000).toISOString(), ig_media_id: 'mx' });
   const antes = google.uploads.length;
   const n = await arquivarPublicados(drive, midias, banco, config.fuso);
-  assert.ok(n >= 2);
+  assert.ok(n >= 1);
   assert.equal(google.uploads.length - antes, 1, 'só a mídia que não estava no Drive é enviada');
   assert.ok(google.pastasCriadas.includes('Publicados pelo Social'));
   assert.ok(!existsSync(midias.caminho(local.arquivo)), 'arquivo saiu da VPS');
   assert.equal(banco.midia(local.id)!.local_removido, 1);
   assert.ok(banco.midia(local.id)!.drive_file_id?.startsWith('up'));
-  assert.ok(existsSync(midias.caminho(banco.midia(local.id)!.miniatura!)), 'miniatura continua para o painel');
   assert.equal(google.tokens.filter((t) => t === 'refresh_token').length >= 0, true);
 });
 
-await caso('drive: todo arquivo enviado ganha cópia no Drive logo depois', async () => {
-  const up = await (await fetch(`${base}/midias?nome=minha%20arte.png`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) })).json();
+await caso('drive: upload do painel vai direto para o Drive, sem arquivo na VPS', async () => {
   const antes = google.uploads.length;
-  const n = await enviarPendentesAoDrive(drive, midias, banco, config.fuso);
-  assert.ok(n >= 1);
+  const up = await (await fetch(`${base}/midias?nome=minha%20arte.png`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) })).json();
   assert.ok(google.pastasCriadas.includes('Enviados pelo Social'));
   const m = banco.midia(up.id)!;
   assert.ok(m.drive_file_id?.startsWith('up'), 'upload do painel foi para o Drive');
+  assert.equal(m.local_removido, 1);
+  assert.equal(m.miniatura, null, 'miniatura não é guardada');
   assert.ok(google.uploads.slice(antes).some((u) => u.nome.includes(`midia ${up.id}`) && u.nome.includes('minha arte')));
-  assert.ok(existsSync(midias.caminho(m.arquivo)), 'continua na VPS até publicar');
+  assert.ok(!readdirSync(join(dir, 'midia')).some((f) => f === m.arquivo), 'nada gravado na VPS');
+  // Drive fora do ar: fica na VPS e sobe depois
+  google.falhar = true;
+  const espera = await midias.salvar(await png(1080, 1350));
+  google.falhar = false;
+  assert.ok(existsSync(midias.caminho(espera.arquivo)));
+  assert.ok(await enviarPendentesAoDrive(drive, midias, banco, config.fuso) >= 1);
+  assert.ok(liberarLocais(drive, midias, banco) >= 1);
+  assert.ok(!existsSync(midias.caminho(espera.arquivo)), 'depois da cópia, saiu da VPS');
   assert.equal(await enviarPendentesAoDrive(drive, midias, banco, config.fuso), 0, 'não sobe de novo');
+});
+
+await caso('miniaturas: geradas na hora a partir do Drive, só em memória', async () => {
+  const img = (await fetch(`${base}/midias`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) }).then((r) => r.json()));
+  assert.ok(img.miniatura.includes('/miniatura/'));
+  const r = await fetch(img.miniatura);
+  assert.equal(r.status, 200);
+  const mini = Buffer.from(await r.arrayBuffer());
+  assert.equal(dimensoesJpeg(mini)!.largura, 480);
+  // vídeo: o quadro escolhido no navegador vai para o Drive
+  const vid = await (await fetch(`${base}/midias`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'video/mp4' }, body: mp4() })).json();
+  const quadro = await sharp({ create: { width: 720, height: 1280, channels: 3, background: '#222222' } }).jpeg().toBuffer();
+  const rm = await (await fetch(`${base}/midias/${vid.id}/miniatura`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/jpeg' }, body: quadro })).json();
+  assert.ok(banco.midia(vid.id)!.miniatura!.startsWith('drive:up'));
+  assert.equal((await fetch(rm.miniatura)).status, 200);
+  // vídeo vindo do Drive, sem quadro escolhido: usa a miniatura do próprio Drive
+  const v2 = banco.criarMidia({ arquivo: 'videoMiniDrive0000000000.mp4', tipo: 'video', largura: null, altura: null, drive_file_id: 'vid1' });
+  banco.atualizarMidia(v2, { local_removido: 1 });
+  assert.equal((await fetch(`${base}/miniatura/videoMiniDrive0000000000.mp4`)).status, 200);
+  assert.equal((await fetch(`${base}/miniatura/naoExiste000000000000000.jpg`)).status, 404);
+  const soltos = readdirSync(join(dir, 'midia')).filter((f) => [img, vid].some((x) => f === banco.midia(x.id)!.arquivo));
+  assert.deepEqual(soltos, [], 'nenhum arquivo dessas mídias na VPS');
 });
 
 await caso('drive: arquivo sai da VPS e o mesmo link passa a buscar no Drive', async () => {
   midias.buscarNoDrive = (id) => drive.baixar(id);
   const [mi] = await importarDoDrive(drive, midias, banco, ['img1']);
   const img = banco.midia(mi.id)!;
-  assert.ok(liberarLocais(drive, midias, banco) >= 1);
-  assert.ok(!existsSync(midias.caminho(img.arquivo)), 'saiu da VPS');
+  assert.ok(!existsSync(midias.caminho(img.arquivo)), 'não está na VPS');
   assert.equal(banco.midia(img.id)!.local_removido, 1);
   const r = await fetch(`${base}/midia/${img.arquivo}`);
   assert.equal(r.status, 200);
@@ -529,7 +573,7 @@ await caso('stories: vídeo vira stories e post do feed se repete nos stories de
   await publicador.rodar();
   assert.equal(banco.post(story.id)!.status, 'publicado');
   assert.equal(chamadas.find((x) => x.metodo === 'POST' && x.caminho === `${IG}/media`)!.params.media_type, 'STORIES');
-  // reels com "também nos stories" usa o mesmo vídeo (link físico, sem cópia)
+  // reels com "também nos stories" usa o mesmo vídeo (sem cópia: mesmo arquivo do Drive, ou link físico na VPS)
   const v2 = await midias.salvar(mp4());
   const r = servico.criar({ legenda: 'Reels', midia_ids: [v2.id], compartilhar_story: true, agendado_para: new Date(Date.now() + 3600_000).toISOString() }, 'painel');
   banco.atualizarPost(r.id, { status: 'aprovado', agendado_para: new Date(Date.now() - 1000).toISOString() });
@@ -537,7 +581,8 @@ await caso('stories: vídeo vira stories e post do feed se repete nos stories de
   const sid = banco.post(r.id)!.story_post_id!;
   const mv = banco.midiasDoPost(sid)[0];
   assert.equal(mv.tipo, 'video');
-  assert.ok(existsSync(midias.caminho(mv.arquivo)));
+  const orig = banco.midia(v2.id)!;
+  assert.ok(orig.drive_file_id ? mv.drive_file_id === orig.drive_file_id : existsSync(midias.caminho(mv.arquivo)));
 });
 
 await caso('feed: imagem vertical não passa na aprovação como post', async () => {

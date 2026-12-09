@@ -426,7 +426,7 @@
     let feitos = 0;
     for (const arquivo of arquivos) {
       if (midias.length >= 10) { mostrarStatus('Carrossel aceita no máximo 10 itens.', true); break; }
-      mostrarStatus(`Enviando ${arquivo.name} (${feitos + 1} de ${arquivos.length})...`);
+      mostrarStatus(`Enviando ${arquivo.name} para o Drive (${feitos + 1} de ${arquivos.length})...`);
       try {
         const m = await enviarArquivo(arquivo, 'feed');
         midias.push(m);
