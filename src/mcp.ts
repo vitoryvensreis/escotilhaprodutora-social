@@ -5,6 +5,7 @@ import type { Avisos } from './whatsapp.ts';
 import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
+import { analisarHorarios, definirHorarios, formatarHorario, horariosAtivos } from './horarios.ts';
 import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
 import { importarDoDrive, type Drive } from './drive.ts';
@@ -202,10 +203,44 @@ export class ServidorMcp {
       },
       {
         name: 'horarios_livres',
-        description: 'Horários padrão de postagem dos próximos dias que ainda não têm post.',
+        description: 'Horários de postagem dos próximos dias que ainda não têm post (os horários vêm da análise das métricas; veja analisar_horarios).',
         inputSchema: { type: 'object', properties: { dias: { type: 'integer', description: 'Quantos dias à frente (padrão 7).' } } },
         executar: async (a) => this.servico.horariosLivres(Number.isFinite(a.dias) ? a.dias : 7)
           .map((iso) => ({ agendado_para: iso, local: formatarDataLocal(iso, this.fuso) })),
+      },
+      {
+        name: 'analisar_horarios',
+        description: 'Mostra os horários de postagem em uso, de onde vieram, e a proposta calculada pelas métricas (seguidores online por hora e alcance dos posts por hora de publicação). Use antes de definir_horarios.',
+        inputSchema: { type: 'object', properties: {} },
+        executar: async () => {
+          const ativos = horariosAtivos(this.banco, this.servico.horariosPadrao);
+          const a = analisarHorarios(this.banco, this.fuso, this.servico.horariosPadrao);
+          return {
+            em_uso: ativos.horarios.map((h) => ({ valor: h, texto: formatarHorario(h) })),
+            origem: ativos.definicao ? { origem: ativos.definicao.origem, motivo: ativos.definicao.motivo, definido_em: ativos.definicao.definido_em } : { origem: 'padrao_env' },
+            proposta: a.proposta.map((h) => ({ valor: h, texto: formatarHorario(h) })),
+            motivo_proposta: a.motivo, base: a.base,
+            seguidores_por_hora: a.seguidores_por_hora, desempenho_por_hora: a.desempenho_por_hora,
+          };
+        },
+      },
+      {
+        name: 'definir_horarios',
+        description: 'Define os horários de postagem (usados por horarios_livres). Formato "dia:HH:MM", dia 0 = domingo a 6 = sábado; ex.: ["1:18:00","3:12:00"]. Exige motivo baseado em métricas ou pesquisa. Não mexe em posts já agendados.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            horarios: { type: 'array', items: { type: 'string' } },
+            motivo: { type: 'string', description: 'Por que esses horários (dados usados). Aparece no painel para o Vitor.' },
+          },
+          required: ['horarios', 'motivo'],
+        },
+        executar: async (a) => {
+          if (!String(a.motivo ?? '').trim()) throw new ErroRegra('Explique o motivo dos horários.');
+          let d;
+          try { d = definirHorarios(this.banco, a.horarios, String(a.motivo), 'agente'); } catch (e) { throw new ErroRegra((e as Error).message); }
+          return { horarios: d.horarios.map((h) => ({ valor: h, texto: formatarHorario(h) })), motivo: d.motivo };
+        },
       },
       {
         name: 'metricas_posts',

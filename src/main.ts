@@ -10,6 +10,7 @@ import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
 import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, guardarEnviado, liberarLocais } from './drive.ts';
 import { Avisos } from './whatsapp.ts';
+import { recalcularSemanal } from './horarios.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
@@ -40,6 +41,8 @@ sincronizarDrive();
 
 // 4h: guarda no Drive o que foi publicado há mais de um dia e libera espaço na VPS.
 rotinas.adicionar('ultimo_arquivo_drive', 4, () => arquivarPublicados(drive, midias, banco, config.fuso));
+// 6h: confere se os horários de postagem precisam mudar com as métricas novas (no máximo 1 vez por semana).
+rotinas.adicionar('ultimo_calculo_horarios', 6, () => recalcularSemanal(banco, config.fuso, config.horariosPadrao));
 rotinas.adicionar('ultima_limpeza_soltas', 4, () => rotinas.limparSoltas((a) => midias.removerLocal(a)));
 
 const registrar = (onde: string) => (e: unknown) => console.error(`[${onde}]`, e);

@@ -135,13 +135,18 @@ Servidor MCP HTTP com cabeçalho:
 | `criar_post` | Cria post (tipo automático; reels aceita `capa_midia_id` ou `capa_quadro_ms`; entra como aguardando aprovação) |
 | `editar_post` | Altera post não publicado; se estava aprovado, volta para aprovação |
 | `cancelar_post` | Tira da fila |
-| `horarios_livres` | Horários padrão dos próximos dias sem post |
+| `horarios_livres` | Horários de postagem dos próximos dias sem post |
+| `analisar_horarios` | Horários em uso, de onde vieram e a proposta calculada pelas métricas |
+| `definir_horarios` | Define os horários de postagem (exige motivo; não mexe em posts agendados) |
 | `metricas_posts` | Última leitura das métricas de cada post |
 | `metricas_conta` | Números da conta por dia |
 | `resumo_metricas` | Resumo do período para análise: totais, série, formatos, ranking, horários e público |
 | `status_servico` | Situação do token e contagem por status |
 
 Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
+
+### Horários de postagem
+`HORARIOS_PADRAO` no `.env` só vale no começo. Toda manhã (6h) o painel confere se já há dados e, no máximo uma vez por semana, recalcula: pontua cada hora entre 8h e 22h pelos seguidores online nela e na hora seguinte, mais o alcance médio dos posts publicados naquela hora (com 2 posts ou mais). O agente pode ajustar com `definir_horarios` (com motivo) e o cálculo automático respeita a escolha por 7 dias. Em Configurações aparece de onde vieram os horários, com botões para recalcular ou voltar aos iniciais.
 
 ## Regras do Instagram aplicadas
 

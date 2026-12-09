@@ -1,6 +1,7 @@
 // Regras da fila de posts, usadas pelo painel e pelo MCP.
 import type { Banco, Post, Midia, TipoPost, Origem, StatusPost } from './db.ts';
 import type { Midias } from './midias.ts';
+import { horariosAtivos } from './horarios.ts';
 import { validar, ErroValidacao } from './publicador.ts';
 import { partesNoFuso, deInputLocal } from './util.ts';
 
@@ -186,7 +187,7 @@ export class Servico {
     return this.obter(id);
   }
 
-  // Horários padrão dos próximos N dias que ainda não têm post ativo.
+  // Horários em uso (definidos pelas métricas ou o padrão do .env) dos próximos N dias que ainda não têm post ativo.
   horariosLivres(dias = 7): string[] {
     const ocupados = new Set(
       this.banco.listarPosts({ status: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando'] })
@@ -197,7 +198,7 @@ export class Servico {
     for (let d = 0; d <= dias; d++) {
       const dia = new Date(agora + d * 86400_000);
       const p = partesNoFuso(dia, this.fuso);
-      for (const h of this.horariosPadrao) {
+      for (const h of horariosAtivos(this.banco, this.horariosPadrao).horarios) {
         const [ds, hh, mm] = h.split(':');
         if (Number(ds) !== p.diaSemana) continue;
         const iso = deInputLocal(`${p.ano}-${p.mes}-${p.dia}T${hh.padStart(2, '0')}:${(mm ?? '00').padStart(2, '0')}`, this.fuso);

@@ -6,6 +6,7 @@ import { join, extname, normalize } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Banco, Origem } from '../db.ts';
 import type { Midias } from '../midias.ts';
+import { analisarHorarios, definirHorarios, horariosAtivos, voltarAoPadrao } from '../horarios.ts';
 import type { Servico, PostCompleto } from '../servico.ts';
 import type { ServidorMcp } from '../mcp.ts';
 import type { Rotinas } from '../rotinas.ts';
@@ -615,8 +616,23 @@ export function criarServidor(d: Deps): Server {
         csrf, aviso, erro: erroMsg, pendentes: pendentes(),
         drive: { configurado: drive.configurado, conectado: drive.conectado, email: banco.getConfig('google_email'), biblioteca: drive.pastaBiblioteca(), redirectUri: drive.redirectUri },
         token: { status: banco.getConfig('token_status'), conferidoEm: banco.getConfig('token_conferido_em'), erro: banco.getConfig('token_erro') },
-        baseUrl: config.baseUrl, horarios: config.horariosPadrao, fuso: config.fuso,
+        baseUrl: config.baseUrl, fuso: config.fuso,
+        horarios: horariosAtivos(banco, config.horariosPadrao), analise: analisarHorarios(banco, config.fuso, config.horariosPadrao),
       }));
+      return;
+    }
+
+    if (caminho === '/acoes/horarios/recalcular' && metodo === 'POST') {
+      const a = analisarHorarios(banco, config.fuso, config.horariosPadrao);
+      if (a.base === 'sem_dados') { redirecionar(res, comMensagem('/configuracoes', 'erro', a.motivo)); return; }
+      definirHorarios(banco, a.proposta, a.motivo, 'automatico');
+      redirecionar(res, comMensagem('/configuracoes', 'aviso', 'Horários atualizados pelas métricas.'));
+      return;
+    }
+
+    if (caminho === '/acoes/horarios/padrao' && metodo === 'POST') {
+      voltarAoPadrao(banco);
+      redirecionar(res, comMensagem('/configuracoes', 'aviso', 'Voltou aos horários do .env.'));
       return;
     }
 

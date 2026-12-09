@@ -1,4 +1,5 @@
 // Páginas do painel. HTML renderizado no servidor; CSS e JS em public/.
+import { formatarHorario, type Analise, type Definicao } from '../horarios.ts';
 import type { PostCompleto, MidiaVisivel } from '../servico.ts';
 import type { StatusPost } from '../db.ts';
 import type { Resumo, Kpi, DiaConta, PostMetrica } from '../analise.ts';
@@ -582,7 +583,8 @@ export function paginaConfiguracoes(op: {
   csrf: string; aviso?: string | null; erro?: string | null; pendentes: number;
   drive: { configurado: boolean; conectado: boolean; email: string | null; biblioteca: { id: string; nome: string } | null; redirectUri: string };
   token: { status: string | null; conferidoEm: string | null; erro: string | null };
-  baseUrl: string; horarios: string[]; fuso: string;
+  baseUrl: string; fuso: string;
+  horarios: { horarios: string[]; definicao: Definicao | null }; analise: Analise;
 }): string {
   const d = op.drive;
   const blocoDrive = !d.configurado ? `
@@ -599,7 +601,6 @@ export function paginaConfiguracoes(op: {
       </div>
       <form method="post" action="/google/desconectar" data-confirmar="Desconectar o Google Drive?">${csrfInput(op.csrf)}<button class="botao botao--perigo">Desconectar</button></form>`;
   const tokenOk = op.token.status === 'ok';
-  const dias = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
   return layout({
     titulo: 'Configurações', logado: true, ativo: 'config', csrf: op.csrf, aviso: op.aviso, erro: op.erro, pendentes: op.pendentes,
     scripts: ['drive.js', 'config.js'],
@@ -623,9 +624,18 @@ export function paginaConfiguracoes(op: {
         <p class="discreto">A chave fica no <code>.env</code> do servidor (MCP_TOKEN). Nenhuma ferramenta da IA aprova ou publica.</p>
       </section>
       <section class="painel-bloco">
-        <h2>${icone('relogio')} Horários padrão</h2>
-        <ul class="lista-simples">${op.horarios.map((h) => { const [ds, hh, mm] = h.split(':'); return `<li>${dias[Number(ds)] ?? ds}, ${hh.padStart(2, '0')}:${(mm ?? '00').padStart(2, '0')}</li>`; }).join('')}</ul>
-        <p class="discreto">A IA usa esses horários para sugerir quando postar. Para mudar, ajuste HORARIOS_PADRAO no <code>.env</code>.</p>
+        <h2>${icone('relogio')} Horários de postagem</h2>
+        <ul class="lista-simples">${op.horarios.horarios.map((h) => `<li>${e(formatarHorario(h))}</li>`).join('')}</ul>
+        ${op.horarios.definicao
+          ? `<p class="estado estado--ok">${icone('check')}<span>${op.horarios.definicao.origem === 'agente' ? 'Definidos pelo agente' : op.horarios.definicao.origem === 'painel' ? 'Definidos no painel' : 'Calculados pelas métricas'} em ${e(formatarDataLocal(op.horarios.definicao.definido_em, op.fuso))}</span></p>
+             <p class="discreto">${e(op.horarios.definicao.motivo)}</p>`
+          : `<p class="estado">${icone('relogio')}<span>Horários iniciais do <code>.env</code></span></p>
+             <p class="discreto">${e(op.analise.base === 'sem_dados' ? op.analise.motivo : 'Já há dados para calcular: use o botão abaixo ou espere o cálculo semanal automático.')}</p>`}
+        <p class="discreto">Toda semana o painel confere as métricas e ajusta sozinho. O agente também pode ajustar, sempre com o motivo. Posts já agendados não mudam.</p>
+        <div class="form-linha">
+          <form method="post" action="/acoes/horarios/recalcular">${csrfInput(op.csrf)}<button class="botao" ${op.analise.base === 'sem_dados' ? 'disabled' : ''}>${icone('atualizar')}Recalcular agora</button></form>
+          ${op.horarios.definicao ? `<form method="post" action="/acoes/horarios/padrao" data-confirmar="Voltar aos horários iniciais do .env?">${csrfInput(op.csrf)}<button class="botao">Voltar aos iniciais</button></form>` : ''}
+        </div>
       </section>
       <section class="painel-bloco so-celular">
         <h2>${icone('sair')} Sessão</h2>

@@ -616,6 +616,42 @@ await caso('editor: publicar agora já aprovado e lembrete para compartilhar o p
   assert.ok(avisos.some((t) => t.includes(depois.permalink!) && t.includes('Adicionar ao story')), avisos.join('|'));
 });
 
+await caso('horários: calculados pelas métricas, agente ajusta com motivo, painel mostra', async () => {
+  const { analisarHorarios, horariosAtivos, recalcularSemanal } = await import('../src/horarios.ts');
+  banco.setConfig('horarios_definidos', null);
+  banco.setConfig('horarios_seguidores', null);
+  // sem dados de seguidores online e com poucos posts: mantém os atuais
+  assert.equal(recalcularSemanal(banco, config.fuso, config.horariosPadrao), null);
+  // seguidores online com pico às 20h (Fortaleza)
+  const horas = Array.from({ length: 24 }, (_, h) => (h === 19 ? 80 : h === 20 ? 100 : h === 12 ? 40 : 5));
+  banco.setConfig('horarios_seguidores', JSON.stringify({ horas, dias: 30, atualizado_em: new Date().toISOString() }));
+  const a = analisarHorarios(banco, config.fuso, config.horariosPadrao);
+  assert.equal(a.base, 'metricas');
+  assert.ok(a.proposta.every((h) => h.endsWith(':19:00')), a.proposta.join(','));
+  assert.match(a.motivo, /20h/);
+  const d = recalcularSemanal(banco, config.fuso, config.horariosPadrao)!;
+  assert.equal(d.origem, 'automatico');
+  assert.ok(servico.horariosLivres(7).every((iso) => new Date(iso).getUTCHours() === 22), 'horarios_livres usa os horários calculados (19h Fortaleza = 22h UTC)');
+  assert.equal(recalcularSemanal(banco, config.fuso, config.horariosPadrao), null, 'no máximo 1 vez por semana');
+  // agente ajusta com motivo; sem motivo ou formato errado é recusado
+  const sem = await rpc({ jsonrpc: '2.0', id: 40, method: 'tools/call', params: { name: 'definir_horarios', arguments: { horarios: ['1:18:00'], motivo: ' ' } } });
+  assert.equal(sem.corpo.result.isError, true);
+  const errado = await rpc({ jsonrpc: '2.0', id: 41, method: 'tools/call', params: { name: 'definir_horarios', arguments: { horarios: ['9:25:00'], motivo: 'x' } } });
+  assert.equal(errado.corpo.result.isError, true);
+  const ok = await rpc({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'definir_horarios', arguments: { horarios: ['1:18:00', '4:12:30'], motivo: 'Reels de meio-dia renderam mais na pesquisa' } } });
+  assert.equal(ok.corpo.result.isError, undefined, JSON.stringify(ok.corpo));
+  assert.deepEqual(horariosAtivos(banco, config.horariosPadrao).horarios, ['1:18:00', '4:12:30']);
+  const an = await rpc({ jsonrpc: '2.0', id: 43, method: 'tools/call', params: { name: 'analisar_horarios', arguments: {} } });
+  assert.equal(an.corpo.result.structuredContent.origem.origem, 'agente');
+  const pagina = await (await fetch(`${base}/configuracoes`, { headers: { cookie } })).text();
+  assert.ok(pagina.includes('Definidos pelo agente') && pagina.includes('Reels de meio-dia'));
+  // painel: recalcular e voltar aos iniciais
+  assert.equal((await fetch(`${base}/acoes/horarios/recalcular`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf }), redirect: 'manual' })).status, 303);
+  assert.equal(horariosAtivos(banco, config.horariosPadrao).definicao!.origem, 'automatico');
+  await fetch(`${base}/acoes/horarios/padrao`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf }), redirect: 'manual' });
+  assert.equal(horariosAtivos(banco, config.horariosPadrao).definicao, null);
+});
+
 await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () => {
   const recebidos: any[] = [];
   const waha = createServer(async (req, res) => {
