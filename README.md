@@ -35,7 +35,8 @@ Projeto separado do Deliveryzim (`cardapim`): não acessa o banco nem o código 
 - Conecte em Configurações → Conectar Google Drive e escolha a pasta da biblioteca (ex.: `Post-Deliveryzim`).
 - No editor, "Escolher do Drive" copia o arquivo para a VPS só enquanto o post está na fila.
 - Todo arquivo enviado pelo computador, pelo Hermes ou pelo Claude ganha uma cópia no Drive logo depois do envio, em `Enviados pelo Social/AAAA-MM` (o que já veio do Drive não sobe de novo; falhas são tentadas de novo a cada 10 minutos).
-- 24 horas depois de publicado, o arquivo sai da VPS (fica só a miniatura); se por algum motivo ainda não estiver no Drive, vai para `Publicados pelo Social/AAAA-MM`.
+- Assim que a cópia no Drive é confirmada, o arquivo sai da VPS (fica só a miniatura). O link `/midia/...` continua o mesmo: o painel busca o arquivo no Drive na hora, converte imagem para JPEG (exigência do Instagram) e repassa vídeo em pedaços. Imagens buscadas ficam um tempo na memória (até ~60 MB).
+- Se o Drive estiver desconectado, nada sai da VPS. Não apague nem mova no Drive arquivos de posts que ainda não foram publicados.
 - Precisa de `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no `.env` (cliente OAuth "Aplicativo da Web" com o redirecionamento `BASE_URL/google/callback`). O token de acesso fica criptografado no banco.
 
 Status de um post: `rascunho` → `aguardando_aprovacao` → `aprovado` → `publicando` → `publicado` (ou `erro`, com o motivo, ou `cancelado`).

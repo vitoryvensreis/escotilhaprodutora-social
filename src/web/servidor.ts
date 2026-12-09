@@ -1,6 +1,7 @@
 // Servidor HTTP: painel (com login), arquivos de mídia públicos, Google Drive e endpoint MCP.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { createReadStream, statSync, existsSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { join, extname, normalize } from 'node:path';
 import type { Config } from '../config.ts';
 import type { Banco, Origem } from '../db.ts';
@@ -113,6 +114,22 @@ function somarDias(s: string, n: number): string { const d = dataUtc(s); d.setUT
 export function criarServidor(d: Deps): Server {
   const { config, banco, servico, mcp, midias, rotinas, drive } = d;
   const tentativasLogin = new Map<string, { n: number; ate: number }>();
+  // Imagens buscadas no Drive ficam um tempo na memória (até ~60 MB) para o painel e a Meta não baixarem de novo.
+  const cacheImagens = new Map<string, Buffer>();
+  let cacheBytes = 0;
+  const imagemDoDrive = async (id: string): Promise<Buffer> => {
+    const guardada = cacheImagens.get(id);
+    if (guardada) { cacheImagens.delete(id); cacheImagens.set(id, guardada); return guardada; }
+    const jpeg = await midias.paraJpeg(await (drive as Drive).baixar(id));
+    cacheImagens.set(id, jpeg);
+    cacheBytes += jpeg.length;
+    while (cacheBytes > 60 * 1024 * 1024 && cacheImagens.size > 1) {
+      const [k, v] = cacheImagens.entries().next().value as [string, Buffer];
+      cacheImagens.delete(k);
+      cacheBytes -= v.length;
+    }
+    return jpeg;
+  };
   const seguro = () => config.baseUrl.startsWith('https://');
 
   const criarSessao = (): string => {
@@ -218,8 +235,30 @@ export function criarServidor(d: Deps): Server {
 
     if (caminho.startsWith('/midia/') && (metodo === 'GET' || metodo === 'HEAD')) {
       const arquivo = caminho.slice('/midia/'.length);
-      if (!midias.existe(arquivo)) { res.writeHead(404); res.end(); return; }
-      servirArquivo(req, res, midias.caminho(arquivo), 'public, max-age=31536000, immutable');
+      if (midias.existe(arquivo)) {
+        servirArquivo(req, res, midias.caminho(arquivo), 'public, max-age=31536000, immutable');
+        return;
+      }
+      // O arquivo mora no Drive: busca lá na hora (a Meta e o painel usam o mesmo link).
+      const m = /^[A-Za-z0-9_-]+\.(jpg|mp4)$/.test(arquivo) ? banco.midiaPorArquivo(arquivo) : undefined;
+      if (!m?.drive_file_id || !drive?.conectado) { res.writeHead(404); res.end(); return; }
+      try {
+        if (m.tipo === 'imagem') {
+          const jpeg = await imagemDoDrive(m.drive_file_id);
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpeg.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+          res.end(metodo === 'HEAD' ? undefined : jpeg);
+          return;
+        }
+        const r = await drive.abrir(m.drive_file_id, req.headers.range);
+        const cab: Record<string, string> = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' };
+        for (const h of ['content-length', 'content-range']) { const v = r.headers.get(h); if (v) cab[h] = v; }
+        res.writeHead(r.status === 206 ? 206 : 200, cab);
+        if (metodo === 'HEAD' || !r.body) { r.body?.cancel().catch(() => {}); res.end(); return; }
+        Readable.fromWeb(r.body as any).on('error', () => res.destroy()).pipe(res);
+      } catch (e) {
+        banco.log('sistema', 'falha_midia_drive', null, { arquivo, msg: (e as Error).message });
+        res.writeHead(502); res.end();
+      }
       return;
     }
 

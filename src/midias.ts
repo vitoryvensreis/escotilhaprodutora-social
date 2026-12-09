@@ -18,6 +18,7 @@ type SharpFn = (input: Buffer | { create: { width: number; height: number; chann
   jpeg(o: { quality: number; mozjpeg?: boolean }): ReturnType<SharpFn>;
   resize(o: { width?: number; height?: number; fit?: 'inside' | 'cover'; withoutEnlargement?: boolean }): ReturnType<SharpFn>;
   toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }>;
+  toBuffer(): Promise<Buffer>;
   metadata(): Promise<{ width?: number; height?: number }>;
 };
 
@@ -63,6 +64,8 @@ export function dimensoesJpeg(buf: Buffer): { largura: number; altura: number } 
 export class Midias {
   // Chamado depois de cada arquivo novo (o main liga ao envio para o Drive).
   aoSalvar: () => void = () => {};
+  // Busca no Drive um arquivo que já saiu da VPS (o main liga ao Drive).
+  buscarNoDrive: ((driveFileId: string) => Promise<Buffer>) | null = null;
   dir: string;
   banco: Banco;
   baseUrl: string;
@@ -157,20 +160,41 @@ export class Midias {
   }
 
   // Outra entrada para o mesmo arquivo (link físico: não ocupa espaço extra).
-  duplicar(m: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null }, finalidade: 'feed' | 'story'): number {
+  duplicar(m: { arquivo: string; tipo: 'imagem' | 'video'; largura: number | null; altura: number | null; miniatura: string | null; drive_file_id?: string | null }, finalidade: 'feed' | 'story'): number {
     const ext = m.arquivo.split('.').pop();
     const arquivo = `${idAleatorio(24)}.${ext}`;
+    if (!existsSync(this.caminho(m.arquivo)) && m.drive_file_id) {
+      // Só está no Drive: a nova entrada aponta para o mesmo arquivo de lá.
+      const id = this.banco.criarMidia({ arquivo, tipo: m.tipo, largura: m.largura, altura: m.altura, miniatura: m.miniatura, finalidade, drive_file_id: m.drive_file_id });
+      this.banco.atualizarMidia(id, { local_removido: 1 });
+      return id;
+    }
     try { linkSync(this.caminho(m.arquivo), this.caminho(arquivo)); } catch { copyFileSync(this.caminho(m.arquivo), this.caminho(arquivo)); }
     return this.banco.criarMidia({ arquivo, tipo: m.tipo, largura: m.largura, altura: m.altura, miniatura: m.miniatura, finalidade });
   }
 
   // Monta uma imagem 1080x1920 para os stories: a imagem do post sobre o fundo laranja
   // da marca, com borda escura e sombra deslocada (mesma linguagem da home).
-  async montarStory(origem: { arquivo: string; largura: number | null; altura: number | null }): Promise<{ id: number; arquivo: string }> {
+  // Conteúdo de uma mídia: da VPS, ou do Drive se já saiu daqui.
+  async ler(m: { arquivo: string; drive_file_id?: string | null }): Promise<Buffer> {
+    if (existsSync(this.caminho(m.arquivo))) return readFileSync(this.caminho(m.arquivo));
+    if (m.drive_file_id && this.buscarNoDrive) return this.buscarNoDrive(m.drive_file_id);
+    throw new Error('Arquivo da mídia não encontrado na VPS nem no Drive.');
+  }
+
+  // Converte qualquer imagem para JPEG (o Instagram só aceita JPEG). JPEG já pronto passa direto.
+  async paraJpeg(buf: Buffer): Promise<Buffer> {
+    if (buf[0] === 0xff && buf[1] === 0xd8) return buf;
+    const sharp = await carregarSharp();
+    if (!sharp) throw new Error('Converter imagem precisa da biblioteca sharp.');
+    return sharp(buf).flatten({ background: '#ffffff' }).jpeg({ quality: 90, mozjpeg: true }).toBuffer();
+  }
+
+  async montarStory(origem: { arquivo: string; largura: number | null; altura: number | null; drive_file_id?: string | null }): Promise<{ id: number; arquivo: string }> {
     const sharp = await carregarSharp();
     if (!sharp) throw new Error('Montar a imagem dos stories precisa da biblioteca sharp.');
     const W = 1080, H = 1920, borda = 8, sombraX = 18, sombraY = 24;
-    const base = readFileSync(this.caminho(origem.arquivo));
+    const base = await this.ler(origem);
     const ajustada = await sharp(base).resize({ width: 880, height: 1380, fit: 'inside' }).jpeg({ quality: 92 })
       .toBuffer({ resolveWithObject: true });
     const w = ajustada.info.width, h = ajustada.info.height;

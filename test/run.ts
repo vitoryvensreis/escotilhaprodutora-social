@@ -13,7 +13,7 @@ import { Rotinas } from '../src/rotinas.ts';
 import { Servico } from '../src/servico.ts';
 import { ServidorMcp } from '../src/mcp.ts';
 import { criarServidor } from '../src/web/servidor.ts';
-import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive } from '../src/drive.ts';
+import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive, liberarLocais } from '../src/drive.ts';
 import { existsSync } from 'node:fs';
 import { deInputLocal, paraInputLocal, gerarHashSenha, conferirSenha } from '../src/util.ts';
 import type { Config } from '../src/config.ts';
@@ -106,6 +106,12 @@ const googleSrv: Server = createServer(async (req, res) => {
   if (m) {
     if (url.searchParams.get('alt') === 'media') {
       if (m[1] === 'img1') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(await pngGoogle()); return; }
+      if (m[1] === 'vid1') {
+        const v = mp4();
+        const r = /bytes=(\d+)-(\d+)/.exec(String(req.headers.range ?? ''));
+        if (r) { const a = Number(r[1]), b = Math.min(Number(r[2]), v.length - 1); res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Length': b - a + 1, 'Content-Range': `bytes ${a}-${b}/${v.length}` }); res.end(v.subarray(a, b + 1)); return; }
+        res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': v.length }); res.end(v); return;
+      }
       res.writeHead(404); res.end(); return;
     }
     if (m[1] === 'img1') return enviar(200, { id: 'img1', name: 'arte.png', mimeType: 'image/png', webViewLink: 'https://drive.google.com/file/d/img1/view' });
@@ -448,6 +454,32 @@ await caso('drive: todo arquivo enviado ganha cópia no Drive logo depois', asyn
   assert.ok(google.uploads.slice(antes).some((u) => u.nome.includes(`midia ${up.id}`) && u.nome.includes('minha arte')));
   assert.ok(existsSync(midias.caminho(m.arquivo)), 'continua na VPS até publicar');
   assert.equal(await enviarPendentesAoDrive(drive, midias, banco, config.fuso), 0, 'não sobe de novo');
+});
+
+await caso('drive: arquivo sai da VPS e o mesmo link passa a buscar no Drive', async () => {
+  midias.buscarNoDrive = (id) => drive.baixar(id);
+  const [mi] = await importarDoDrive(drive, midias, banco, ['img1']);
+  const img = banco.midia(mi.id)!;
+  assert.ok(liberarLocais(drive, midias, banco) >= 1);
+  assert.ok(!existsSync(midias.caminho(img.arquivo)), 'saiu da VPS');
+  assert.equal(banco.midia(img.id)!.local_removido, 1);
+  const r = await fetch(`${base}/midia/${img.arquivo}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'image/jpeg');
+  const corpo = Buffer.from(await r.arrayBuffer());
+  assert.deepEqual([corpo[0], corpo[1]], [0xff, 0xd8], 'PNG do Drive chega como JPEG para a Meta');
+  // vídeo: repassa em pedaços (Range), como a Meta e o navegador pedem
+  const vid = banco.criarMidia({ arquivo: 'videoSoNoDrive0000000000.mp4', tipo: 'video', largura: null, altura: null, drive_file_id: 'vid1' });
+  banco.atualizarMidia(vid, { local_removido: 1 });
+  const rv = await fetch(`${base}/midia/videoSoNoDrive0000000000.mp4`, { headers: { Range: 'bytes=0-9' } });
+  assert.equal(rv.status, 206);
+  assert.equal((await rv.arrayBuffer()).byteLength, 10);
+  // stories a partir de mídia que só está no Drive
+  const dup = midias.duplicar(banco.midia(vid)!, 'story');
+  assert.equal(banco.midia(dup)!.drive_file_id, 'vid1');
+  const st = await midias.montarStory(banco.midia(img.id)!);
+  assert.equal(banco.midia(st.id)!.altura, 1920);
+  assert.equal((await fetch(`${base}/midia/naoexiste000000000000.jpg`)).status, 404);
 });
 
 await caso('stories: escolher stories no painel, montar imagem 9:16 e publicar como STORIES', async () => {

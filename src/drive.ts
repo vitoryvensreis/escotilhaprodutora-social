@@ -196,6 +196,16 @@ export class Drive {
     return Buffer.from(await resp.arrayBuffer());
   }
 
+  // Abre o arquivo para repassar (aceita Range, usado por vídeo). Quem chama lê o corpo da resposta.
+  async abrir(id: string, range?: string): Promise<Response> {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new ErroDrive('Arquivo inválido.');
+    const headers: Record<string, string> = { Authorization: `Bearer ${await this.token()}` };
+    if (range) headers.Range = range;
+    const resp = await fetch(`${this.cfg.apiUrl}/files/${id}?alt=media&supportsAllDrives=true`, { headers, signal: AbortSignal.timeout(300_000) });
+    if (!resp.ok && resp.status !== 206) throw new ErroDrive(`Não consegui abrir o arquivo do Drive (${resp.status}).`);
+    return resp;
+  }
+
   // ---------- escrita ----------
   async garantirPasta(nome: string, paiId: string): Promise<string> {
     const seguro = nome.replace(/'/g, "\\'");
@@ -291,6 +301,19 @@ export async function enviarPendentesAoDrive(drive: Drive, midias: Midias, banco
   }
   banco.log('sistema', 'enviar_drive', null, { enviados });
   return enviados;
+}
+
+// Com a cópia confirmada no Drive, o arquivo sai da VPS: o painel passa a buscar no Drive quando precisar.
+// Fica só a miniatura (leve) para as telas do painel.
+export function liberarLocais(drive: Drive, midias: Midias, banco: Banco): number {
+  if (!drive.conectado || !drive.pastaBiblioteca()) return 0;
+  const linhas = banco.db.prepare(`SELECT id, arquivo FROM midias WHERE drive_file_id IS NOT NULL AND local_removido = 0`).all() as { id: number; arquivo: string }[];
+  for (const m of linhas) {
+    midias.removerLocal(m.arquivo);
+    banco.atualizarMidia(m.id, { local_removido: 1 });
+  }
+  if (linhas.length) banco.log('sistema', 'liberar_locais', null, { arquivos: linhas.length });
+  return linhas.length;
 }
 
 // Roda o envio ao Drive um de cada vez; pedidos que chegam durante um envio viram uma nova rodada no fim.

@@ -8,7 +8,7 @@ import { Rotinas } from './rotinas.ts';
 import { Servico } from './servico.ts';
 import { ServidorMcp } from './mcp.ts';
 import { criarServidor } from './web/servidor.ts';
-import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive } from './drive.ts';
+import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, liberarLocais } from './drive.ts';
 import { Avisos } from './whatsapp.ts';
 
 const config = carregarConfig();
@@ -26,8 +26,13 @@ const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 
 // Cada arquivo novo ganha cópia no Drive logo depois do envio; a cada 10 min tenta de novo o que falhou.
-const sincronizarDrive = filaDrive(() => enviarPendentesAoDrive(drive, midias, banco, config.fuso));
+// Depois da cópia confirmada, o arquivo sai da VPS e passa a ser buscado no Drive.
+const sincronizarDrive = filaDrive(async () => {
+  await enviarPendentesAoDrive(drive, midias, banco, config.fuso);
+  liberarLocais(drive, midias, banco);
+});
 midias.aoSalvar = sincronizarDrive;
+midias.buscarNoDrive = (id) => drive.baixar(id);
 setInterval(sincronizarDrive, 10 * 60_000);
 sincronizarDrive();
 
