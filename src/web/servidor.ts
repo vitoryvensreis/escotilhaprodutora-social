@@ -500,19 +500,34 @@ export function criarServidor(d: Deps): Server {
       return {
         tipo: 'auto',
         legenda: (f.get('legenda') ?? '').replace(/\r\n/g, '\n'),
-        agendado_para: f.get('agendado_para') ? deInputLocal(f.get('agendado_para') as string, config.fuso) : null,
+        agendado_para: f.get('quando') === 'agora'
+          ? new Date(Date.now() + 30_000).toISOString()
+          : f.get('agendado_para') ? deInputLocal(f.get('agendado_para') as string, config.fuso) : null,
         midia_ids: (f.get('midia_ids') ?? '').split(',').map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0),
         capa_midia_id: Number.isInteger(capa) && capa > 0 ? capa : null,
         thumb_offset_ms: quadro !== null && quadro !== '' && Number.isFinite(Number(quadro)) ? Math.max(0, Math.round(Number(quadro))) : null,
         formato: f.get('formato') === 'story' ? 'story' as const : 'feed' as const,
-        compartilhar_story: f.get('compartilhar_story') === '1',
+        compartilhar_story: f.get('compartilhar_story') === '1' ? (f.get('compartilhar_modo') === '1' ? 1 : 2) : 0,
       };
+    };
+
+    // Depois de salvar: "Aprovar e agendar" / "Aprovar e publicar agora" aprova na mesma hora.
+    const depoisDeSalvar = (id: number, f: URLSearchParams, msgSalvo: string): string => {
+      if (f.get('acao') !== 'aprovar') return comMensagem(`/posts/${id}`, 'aviso', msgSalvo);
+      try {
+        if (servico.obter(id).status !== 'aprovado') servico.aprovar(id);
+        const agora = f.get('quando') === 'agora';
+        return comMensagem(`/posts/${id}`, 'aviso', agora ? 'Aprovado. O post sai em até 1 minuto.' : 'Aprovado. Ele será publicado no horário marcado.');
+      } catch (e) {
+        if (!(e instanceof ErroRegra)) throw e;
+        return comMensagem(comMensagem(`/posts/${id}`, 'aviso', msgSalvo), 'erro', `Não aprovado: ${e.message}`);
+      }
     };
 
     if (caminho === '/posts' && metodo === 'POST' && form) {
       try {
         const p = servico.criar(dadosForm(form), 'painel');
-        redirecionar(res, comMensagem(`/posts/${p.id}`, 'aviso', 'Rascunho criado. Revise e aprove quando estiver pronto.'));
+        redirecionar(res, depoisDeSalvar(p.id, form, 'Rascunho salvo.'));
       } catch (e) {
         if (!(e instanceof ErroRegra)) throw e;
         redirecionar(res, comMensagem('/posts/novo', 'erro', e.message));
@@ -534,7 +549,7 @@ export function criarServidor(d: Deps): Server {
       if (metodo === 'POST' && form) {
         try {
           servico.editar(id, dadosForm(form), 'painel');
-          redirecionar(res, comMensagem(`/posts/${id}`, 'aviso', 'Alterações salvas.'));
+          redirecionar(res, depoisDeSalvar(id, form, 'Alterações salvas.'));
         } catch (e) {
           if (!(e instanceof ErroRegra)) throw e;
           redirecionar(res, comMensagem(`/posts/${id}`, 'erro', e.message));

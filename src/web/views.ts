@@ -226,7 +226,7 @@ export function paginaFila(op: { aguardando: PostCompleto[]; proximos: PostCompl
 
 // ---------- editor ----------
 function midiaJson(m: MidiaVisivel) {
-  return { id: m.id, tipo: m.tipo, url: m.local_removido ? null : m.url, miniatura: m.url_miniatura, nome: m.nome_original, drive: m.drive_link };
+  return { id: m.id, tipo: m.tipo, url: m.url, miniatura: m.url_miniatura, nome: m.nome_original, drive: m.drive_link, largura: m.largura, altura: m.altura };
 }
 
 export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf: string; dataInicial?: string | null; driveConectado: boolean; erro?: string | null; aviso?: string | null; pendentes: number }): string {
@@ -244,7 +244,6 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
   const valorData = p?.agendado_para ? paraInputLocal(p.agendado_para, op.fuso) : (op.dataInicial ? `${op.dataInicial}T15:00` : '');
   const acoes = p ? `
     <div class="acoes-post">
-      ${['rascunho', 'aguardando_aprovacao', 'erro'].includes(p.status) ? `<form method="post" action="/posts/${p.id}/aprovar">${csrfInput(op.csrf)}<button class="botao botao--principal">${icone('check')}Aprovar</button></form>` : ''}
       ${['aguardando_aprovacao', 'aprovado'].includes(p.status) ? `
         <form method="post" action="/posts/${p.id}/devolver" class="form-linha">
           ${csrfInput(op.csrf)}
@@ -264,6 +263,8 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
   const botaoDrive = op.driveConectado
     ? `<button type="button" class="botao" data-abrir-drive="feed">${icone('drive')}Escolher do Drive</button>`
     : `<a class="botao" href="/configuracoes">${icone('drive')}Conectar o Drive</a>`;
+  const modoStory = p?.compartilhar_story === 1 ? 1 : 2;
+  const jaAprovado = p?.status === 'aprovado';
   return layout({
     titulo: p ? `Post #${p.id}` : 'Novo post', logado: true, ativo: p ? 'post' : 'novo', csrf: op.csrf, erro: op.erro, aviso: op.aviso, pendentes: op.pendentes,
     scripts: ['drive.js', 'editor.js'],
@@ -278,68 +279,103 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
       <input type="hidden" name="thumb_offset_ms" id="thumb_offset_ms">
       <input type="hidden" name="formato" id="formato" value="${p?.tipo === 'story' ? 'story' : 'feed'}">
       <fieldset ${editavel ? '' : 'disabled'} class="editor__grade">
-        <section class="painel-bloco editor__midias">
-          <div class="painel-bloco__topo">
-            <h2>Mídias</h2>
-            <p class="tipo-detectado" id="tipo-detectado" aria-live="polite"></p>
-          </div>
-          <div class="soltar" id="soltar">
-            ${icone('upload', 'ic ic--grande')}
-            <p><strong>Arraste imagens ou um vídeo para cá</strong><br><span class="discreto">JPEG, PNG, WEBP ou MP4. Com 1 arquivo você escolhe feed ou stories; 2 ou mais viram carrossel.</span></p>
-            <div class="soltar__botoes">
-              <label class="botao">${icone('upload')}Enviar do computador<input type="file" id="arquivo" accept="image/jpeg,image/png,image/webp,video/mp4" multiple hidden></label>
-              ${botaoDrive}
+        <div class="editor__coluna">
+          <section class="painel-bloco">
+            <div class="painel-bloco__topo">
+              <h2><span class="passo">1</span>Arquivos</h2>
+              <p class="tipo-detectado" id="tipo-detectado" aria-live="polite"></p>
             </div>
-          </div>
-          <p class="status-envio" id="status-envio" role="status"></p>
-          <ol class="midias" id="midias" aria-label="Ordem das mídias"></ol>
-          <div class="formato" id="formato-escolha" hidden>
-            <p class="formato__pergunta" id="formato-pergunta">Onde publicar?</p>
-            <div class="formato__opcoes" role="group" aria-labelledby="formato-pergunta">
-              <button type="button" class="formato__opcao" data-formato="feed" aria-pressed="false">${icone('reels')}<span><span data-rotulo-feed>Reels</span><small data-detalhe-feed>Fica no perfil, com legenda</small></span></button>
-              <button type="button" class="formato__opcao" data-formato="story" aria-pressed="false">${icone('story')}<span>Stories<small>Some em 24 horas, sem legenda</small></span></button>
-            </div>
-          </div>
-          <label class="repetir-story" id="repetir-story" hidden>
-            <input type="checkbox" name="compartilhar_story" value="1" ${p?.compartilhar_story ? 'checked' : ''}>
-            <span>Também mostrar nos stories<small>Logo depois de publicar no feed, o painel posta a mesma mídia nos stories (imagem sobre o fundo laranja da marca).</small></span>
-          </label>
-          <section class="capa" id="capa" hidden>
-            <h3>Capa do reels</h3>
-            <div class="alternar alternar--pequeno" role="tablist">
-              <button type="button" class="alternar__opcao" role="tab" data-aba-capa="quadro">Quadro do vídeo</button>
-              <button type="button" class="alternar__opcao" role="tab" data-aba-capa="imagem">Imagem de capa</button>
-            </div>
-            <div class="capa__aba" data-painel-capa="quadro">
-              <video id="video-capa" muted playsinline preload="metadata"></video>
-              <label class="capa__barra">Arraste para escolher o quadro<input type="range" id="quadro" min="0" max="0" step="100" value="0"></label>
-              <p class="discreto" id="quadro-texto"></p>
-            </div>
-            <div class="capa__aba" data-painel-capa="imagem" hidden>
-              <div class="capa__imagem" id="capa-imagem"></div>
+            <div class="soltar" id="soltar">
+              ${icone('upload', 'ic ic--grande')}
+              <p><strong>Arraste imagens ou um vídeo para cá</strong><br><span class="discreto">JPEG, PNG, WEBP ou MP4. Com 1 arquivo você escolhe feed ou stories; 2 ou mais viram carrossel.</span></p>
               <div class="soltar__botoes">
-                <label class="botao">${icone('upload')}Enviar capa<input type="file" id="arquivo-capa" accept="image/jpeg,image/png,image/webp" hidden></label>
-                ${op.driveConectado ? `<button type="button" class="botao" data-abrir-drive="capa">${icone('drive')}Capa do Drive</button>` : ''}
-                <button type="button" class="botao botao--perigo" id="remover-capa" hidden>${icone('x')}Remover capa</button>
+                <label class="botao">${icone('upload')}Enviar do computador<input type="file" id="arquivo" accept="image/jpeg,image/png,image/webp,video/mp4" multiple hidden></label>
+                ${botaoDrive}
               </div>
-              <p class="discreto">Formato ideal 1080 x 1920 (9:16).</p>
+            </div>
+            <p class="status-envio" id="status-envio" role="status"></p>
+            <ol class="midias" id="midias" aria-label="Ordem das mídias"></ol>
+            <div class="formato" id="formato-escolha" hidden>
+              <p class="formato__pergunta" id="formato-pergunta">Onde publicar?</p>
+              <div class="formato__opcoes" role="group" aria-labelledby="formato-pergunta">
+                <button type="button" class="formato__opcao" data-formato="feed" aria-pressed="false">${icone('reels')}<span><span data-rotulo-feed>Reels</span><small data-detalhe-feed>Fica no perfil, com legenda</small></span></button>
+                <button type="button" class="formato__opcao" data-formato="story" aria-pressed="false">${icone('story')}<span>Stories<small>Some em 24 horas, sem legenda</small></span></button>
+              </div>
             </div>
           </section>
-        </section>
-        <section class="painel-bloco editor__texto">
-          <label>Data e hora (horário de Fortaleza)<input type="datetime-local" name="agendado_para" value="${e(valorData)}"></label>
-          <p class="aviso-story" id="aviso-story" hidden>${icone('story')}<span>Stories não têm legenda. Se a imagem não for vertical (9:16), o painel coloca ela sobre o fundo laranja da marca. Vídeos de até 60 segundos.</span></p>
-          <label id="campo-legenda">Legenda
-            <textarea name="legenda" rows="14" maxlength="2200" id="legenda" placeholder="Escreva a legenda com as hashtags">${e(p?.legenda ?? '')}</textarea>
-          </label>
-          <p class="contadores discreto" id="contadores"><span id="contador">0</span> / 2.200 caracteres · <span id="hashtags">0</span> / 30 hashtags</p>
-          <div class="previa" id="previa" aria-hidden="true">
-            <div class="previa__topo">${icone('instagram', 'ic ic--p')} deliveryzim</div>
-            <div class="previa__midia" id="previa-midia"></div>
-            <p class="previa__legenda" id="previa-legenda"></p>
+
+          <section class="painel-bloco" id="bloco-legenda">
+            <h2><span class="passo">2</span>Legenda</h2>
+            <p class="aviso-story" id="aviso-story" hidden>${icone('story')}<span>Stories não têm legenda. Se a imagem não for vertical (9:16), o painel coloca ela sobre o fundo laranja da marca. Vídeos de até 60 segundos.</span></p>
+            <label id="campo-legenda"><span class="visualmente-oculto">Legenda</span>
+              <textarea name="legenda" rows="10" maxlength="2200" id="legenda" placeholder="Escreva a legenda com as hashtags">${e(p?.legenda ?? '')}</textarea>
+            </label>
+            <p class="contadores discreto" id="contadores"><span id="contador">0</span> / 2.200 caracteres · <span id="hashtags">0</span> / 30 hashtags</p>
+          </section>
+
+          <section class="painel-bloco" id="bloco-config">
+            <h2><span class="passo">3</span>Configurações</h2>
+            <div class="compartilhar" id="repetir-story" hidden>
+              <label class="repetir-story">
+                <input type="checkbox" name="compartilhar_story" value="1" id="compartilhar" ${p?.compartilhar_story ? 'checked' : ''}>
+                <span>Compartilhar nos stories depois de publicar<small>Para quem vê seus stories chegar até o post.</small></span>
+              </label>
+              <div class="compartilhar__modos" id="compartilhar-modos" role="radiogroup" aria-label="Como compartilhar nos stories">
+                <label class="opcao-radio"><input type="radio" name="compartilhar_modo" value="2" ${modoStory === 2 ? 'checked' : ''}>
+                  <span><strong>Compartilhar o próprio post</strong><small>Quando ele sair, chega no seu WhatsApp o link. No app, toque em Enviar e em "Adicionar ao story": vai o card clicável do post. A Meta não deixa sistemas fazerem isso sozinhos.</small></span></label>
+                <label class="opcao-radio"><input type="radio" name="compartilhar_modo" value="1" ${modoStory === 1 ? 'checked' : ''}>
+                  <span><strong>Story automático com a arte</strong><small>O painel publica sozinho um story com a mesma imagem ou vídeo, sem o card clicável.</small></span></label>
+              </div>
+            </div>
+            <section class="capa" id="capa" hidden>
+              <h3>Capa do reels</h3>
+              <div class="alternar alternar--pequeno" role="tablist">
+                <button type="button" class="alternar__opcao" role="tab" data-aba-capa="quadro">Quadro do vídeo</button>
+                <button type="button" class="alternar__opcao" role="tab" data-aba-capa="imagem">Imagem de capa</button>
+              </div>
+              <div class="capa__aba" data-painel-capa="quadro">
+                <video id="video-capa" muted playsinline preload="metadata"></video>
+                <label class="capa__barra">Arraste para escolher o quadro<input type="range" id="quadro" min="0" max="0" step="100" value="0"></label>
+                <p class="discreto" id="quadro-texto"></p>
+              </div>
+              <div class="capa__aba" data-painel-capa="imagem" hidden>
+                <div class="capa__imagem" id="capa-imagem"></div>
+                <div class="soltar__botoes">
+                  <label class="botao">${icone('upload')}Enviar capa<input type="file" id="arquivo-capa" accept="image/jpeg,image/png,image/webp" hidden></label>
+                  ${op.driveConectado ? `<button type="button" class="botao" data-abrir-drive="capa">${icone('drive')}Capa do Drive</button>` : ''}
+                  <button type="button" class="botao botao--perigo" id="remover-capa" hidden>${icone('x')}Remover capa</button>
+                </div>
+                <p class="discreto">Formato ideal 1080 x 1920 (9:16).</p>
+              </div>
+            </section>
+            <p class="discreto" id="sem-config">Sem configurações extras para este formato.</p>
+          </section>
+
+          <section class="painel-bloco">
+            <h2><span class="passo">4</span>Quando publicar</h2>
+            <div class="quando" role="radiogroup" aria-label="Quando publicar">
+              <label class="opcao-radio"><input type="radio" name="quando" value="agendar" checked><span><strong>Agendar</strong><small>Sai no dia e hora escolhidos, depois de aprovado.</small></span></label>
+              <label class="opcao-radio"><input type="radio" name="quando" value="agora"><span><strong>Publicar agora</strong><small>Sai em até 1 minuto.</small></span></label>
+            </div>
+            <label id="campo-data">Data e hora (horário de Fortaleza)<input type="datetime-local" name="agendado_para" value="${e(valorData)}"></label>
+            <div class="editor__botoes">
+              <button class="botao" name="acao" value="salvar">${icone('check')}${p ? 'Salvar alterações' : 'Salvar rascunho'}</button>
+              <button class="botao botao--principal" name="acao" value="aprovar" id="botao-principal" data-texto-agendar="${jaAprovado ? 'Salvar e manter agendado' : 'Aprovar e agendar'}" data-texto-agora="Aprovar e publicar agora">${icone('relogio')}<span>${jaAprovado ? 'Salvar e manter agendado' : 'Aprovar e agendar'}</span></button>
+            </div>
+          </section>
+        </div>
+
+        <aside class="editor__previa" aria-label="Prévia">
+          <div class="previa-topo">
+            <h2>Prévia</h2>
+            <div class="alternar alternar--pequeno" id="previa-abas" role="tablist" hidden>
+              <button type="button" class="alternar__opcao alternar__opcao--ativa" role="tab" data-previa="feed">Feed</button>
+              <button type="button" class="alternar__opcao" role="tab" data-previa="story">Stories</button>
+            </div>
           </div>
-          <button class="botao botao--principal botao--largo">${icone('check')}${p ? 'Salvar alterações' : 'Criar rascunho'}</button>
-        </section>
+          <div class="celular" id="previa" aria-live="polite"></div>
+          <p class="discreto previa-nota" id="previa-nota"></p>
+        </aside>
       </fieldset>
     </form>
     ${dialogoDrive()}`,

@@ -29,7 +29,7 @@ Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel vêm do ser
    - `legenda` seguindo a fórmula da skill de marca;
    - `agendado_para` na vaga livre (dias úteis 15h, fim de semana 10h, ajustando pelos melhores horários das métricas);
    - `observacao`: "Pauta Hermes semana DD/MM: <tema em poucas palavras> — motivo: <por que este tema>";
-   - `compartilhar_story: true` nos carrosséis principais.
+   - não use `compartilhar_story`: o Vitor escolhe no painel como compartilhar nos stories.
 7. Para cada tema **sem mídia**: não crie post. Escreva um briefing de arte (título de cada slide, texto curto, qual tela real do sistema mostrar) para o Vitor ou o Claude produzirem.
 
 ## Relatório final (curto)

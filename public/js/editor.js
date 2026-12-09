@@ -79,8 +79,6 @@
     el('campo-legenda').hidden = story;
     el('contadores').hidden = story;
     el('aviso-story').hidden = !story;
-    el('previa').classList.toggle('previa--story', story);
-    el('previa-legenda').hidden = story;
   }
   escolhaFormato.querySelectorAll('[data-formato]').forEach((b) => b.addEventListener('click', () => {
     if (!editavel) return;
@@ -202,19 +200,179 @@
   capa?.querySelectorAll('[data-aba-capa]').forEach((b) => b.addEventListener('click', () => { abaCapa = b.dataset.abaCapa; desenharCapa(); }));
   removerCapa?.addEventListener('click', () => { capaMidia = null; desenharCapa(); });
 
-  // ---------- prévia e contadores ----------
-  function atualizarPrevia() {
-    const alvo = el('previa-midia');
-    alvo.replaceChildren();
-    const fonte = tipoAtual() === 'reels' && capaMidia ? capaMidia : midias[0];
-    const src = fonte ? (fonte.miniatura || (fonte.tipo === 'imagem' ? fonte.url : null)) : null;
-    if (src) {
-      alvo.append(Object.assign(document.createElement('img'), { src, alt: '' }));
-    } else {
-      alvo.append(icone(fonte?.tipo === 'video' ? 'reels' : 'imagem', 'ic ic--grande'));
-    }
-    el('previa-legenda').textContent = legenda.value.slice(0, 300);
+  // ---------- prévia (parecida com o Instagram) ----------
+  const previa = el('previa');
+  let abaPrevia = 'feed';
+  let slide = 0;
+
+  function no(tag, classe, texto) {
+    const n = document.createElement(tag);
+    if (classe) n.className = classe;
+    if (texto !== undefined) n.textContent = texto;
+    return n;
   }
+  function avatar() { const a = no('span', 'ig__avatar'); a.append(no('span', '', 'D')); return a; }
+  function fonteImagem(m) { return m ? (m.tipo === 'imagem' ? m.url || m.miniatura : m.miniatura) : null; }
+  function proporcao(m) { return m && m.largura && m.altura ? m.largura / m.altura : 0.8; }
+
+  // Legenda com o nome em negrito e hashtags em azul; corta em 2 linhas com "mais".
+  function legendaIg(classe, limite = 90) {
+    const p = no('p', classe);
+    p.append(no('strong', '', 'deliveryzim'), document.createTextNode(' '));
+    const completo = legenda.value.trim();
+    // Como no app: só o começo da legenda, com "mais" quando houver continuação.
+    const quebra = completo.indexOf('\n');
+    let texto = quebra >= 0 ? completo.slice(0, quebra) : completo;
+    if (texto.length > limite) texto = texto.slice(0, limite).replace(/\s+\S*$/, '');
+    const cortado = texto.length < completo.length;
+    for (const parte of texto.split(/(#[\p{L}\p{N}_]+)/u)) {
+      if (!parte) continue;
+      p.append(parte.startsWith('#') ? no('span', 'ig__tag', parte) : document.createTextNode(parte));
+    }
+    if (cortado) p.append(no('span', 'ig__vazio', '... mais'));
+    if (!completo) p.append(no('span', 'ig__vazio', 'A legenda aparece aqui.'));
+    return p;
+  }
+
+  function quandoTexto() {
+    const agora = form.querySelector('input[name="quando"][value="agora"]')?.checked;
+    const v = form.querySelector('input[name="agendado_para"]')?.value;
+    if (agora) return 'Agora';
+    if (!v) return 'Sem data';
+    const [d, h] = v.split('T');
+    const [, mes, dia] = d.split('-');
+    return `${dia}/${mes} às ${h}`;
+  }
+
+  function previaFeed() {
+    const card = no('div', 'ig ig--feed');
+    const topo = no('div', 'ig__topo');
+    topo.append(avatar(), no('strong', '', 'deliveryzim'), icone('reticencias', 'ic ig__mais'));
+    const area = no('div', 'ig__midia');
+    area.style.aspectRatio = String(Math.min(1.91, Math.max(0.8, proporcao(midias[0]))));
+    const fotos = midias.filter(Boolean);
+    if (!fotos.length) area.append(icone('imagem', 'ic ic--grande'));
+    slide = Math.min(slide, Math.max(0, fotos.length - 1));
+    fotos.forEach((m, i) => {
+      const src = fonteImagem(m);
+      const item = src ? Object.assign(no('img', 'ig__foto'), { src, alt: '' }) : no('div', 'ig__foto ig__foto--vazia');
+      if (!src) item.append(icone(m.tipo === 'video' ? 'reels' : 'imagem', 'ic ic--grande'));
+      item.hidden = i !== slide;
+      area.append(item);
+    });
+    if (fotos.length > 1) {
+      area.append(no('span', 'ig__contador', `${slide + 1}/${fotos.length}`));
+      if (slide > 0) area.append(setaPrevia('esquerda', -1));
+      if (slide < fotos.length - 1) area.append(setaPrevia('direita', 1));
+    }
+    const acoes = no('div', 'ig__acoes');
+    acoes.append(icone('coracao'), icone('comentario'), icone('enviar'));
+    if (fotos.length > 1) {
+      const pontos = no('span', 'ig__pontos');
+      fotos.forEach((_, i) => pontos.append(no('i', i === slide ? 'ativo' : '')));
+      acoes.append(pontos);
+    } else acoes.append(no('span', 'ig__espaco'));
+    acoes.append(icone('salvar'));
+    card.append(topo, area, acoes, legendaIg('ig__legenda'), no('p', 'ig__data', quandoTexto()));
+    return card;
+  }
+  function setaPrevia(nome, passo) {
+    const b = no('button', `ig__seta ig__seta--${nome}`);
+    b.type = 'button';
+    b.setAttribute('aria-label', passo < 0 ? 'Foto anterior' : 'Próxima foto');
+    b.append(icone(nome, 'ic ic--p'));
+    b.addEventListener('click', () => { slide += passo; atualizarPrevia(); });
+    return b;
+  }
+
+  function previaReels() {
+    const card = no('div', 'ig ig--vertical ig--reels');
+    const m = midias[0];
+    const capaSrc = capaMidia ? fonteImagem(capaMidia) : m?.miniatura;
+    if (m?.url) {
+      const v = Object.assign(no('video', 'ig__fundo'), { src: m.url, muted: true, loop: true, playsInline: true, autoplay: true, preload: 'metadata' });
+      if (capaSrc) v.poster = capaSrc;
+      card.append(v);
+    } else if (capaSrc) card.append(Object.assign(no('img', 'ig__fundo'), { src: capaSrc, alt: '' }));
+    const lado = no('div', 'ig__lado');
+    for (const n of ['coracao', 'comentario', 'enviar', 'reticencias']) lado.append(icone(n));
+    const base = no('div', 'ig__base');
+    const quem = no('div', 'ig__quem');
+    quem.append(avatar(), no('strong', '', 'deliveryzim'), no('span', 'ig__seguir', 'Seguir'));
+    const audio = no('p', 'ig__audio');
+    audio.append(icone('musica', 'ic ic--p'), document.createTextNode(' deliveryzim · Áudio original'));
+    base.append(quem, legendaIg('ig__legenda ig__legenda--clara', 60), audio);
+    card.append(no('span', 'ig__titulo', 'Reels'), lado, base);
+    return card;
+  }
+
+  // Stories: modo 1 e stories normais mostram a mídia; modo 2 mostra o card do post compartilhado.
+  function previaStory(comoCard) {
+    const card = no('div', 'ig ig--vertical ig--story');
+    const m = midias[0];
+    const barras = no('div', 'ig__barras'); barras.append(no('i'));
+    const topo = no('div', 'ig__topo ig__topo--story');
+    topo.append(avatar(), no('strong', '', 'deliveryzim'), no('span', 'ig__tempo', 'agora'));
+    if (comoCard) {
+      card.classList.add('ig--story-card');
+      const cartao = no('div', 'ig__cartao');
+      const ct = no('div', 'ig__topo'); ct.append(avatar(), no('strong', '', 'deliveryzim'));
+      const src = fonteImagem(m);
+      const f = src ? Object.assign(no('img', ''), { src, alt: '' }) : no('div', 'ig__foto--vazia');
+      cartao.append(ct, f, legendaIg('ig__legenda ig__legenda--curta', 50));
+      card.append(cartao);
+    } else if (m?.tipo === 'video' && m.url) {
+      const v = Object.assign(no('video', 'ig__fundo'), { src: m.url, muted: true, loop: true, playsInline: true, autoplay: true });
+      if (m.miniatura) v.poster = m.miniatura;
+      card.append(v);
+    } else {
+      const src = fonteImagem(m);
+      const vertical = proporcao(m) > 0.5 && proporcao(m) < 0.62;
+      if (src && vertical) card.append(Object.assign(no('img', 'ig__fundo'), { src, alt: '' }));
+      else if (src) {
+        card.classList.add('ig--story-marca');
+        card.append(Object.assign(no('img', 'ig__emoldurada'), { src, alt: '' }));
+      } else card.append(icone('story', 'ic ic--grande'));
+    }
+    const base = no('div', 'ig__resposta');
+    base.append(no('span', 'ig__campo', 'Enviar mensagem'), icone('coracao'), icone('enviar'));
+    card.append(barras, topo, base);
+    return card;
+  }
+
+  function atualizarPrevia() {
+    const tipo = tipoAtual();
+    const compartilhar = el('compartilhar')?.checked && tipo && tipo !== 'story';
+    const modo = form.querySelector('input[name="compartilhar_modo"]:checked')?.value || '2';
+    el('previa-abas').hidden = !compartilhar;
+    if (!compartilhar) abaPrevia = 'feed';
+    el('previa-abas').querySelectorAll('[data-previa]').forEach((b) => b.classList.toggle('alternar__opcao--ativa', b.dataset.previa === abaPrevia));
+    let conteudo;
+    let nota = '';
+    if (tipo === 'story') { conteudo = previaStory(false); nota = 'Stories ficam 24 horas no ar.'; }
+    else if (abaPrevia === 'story' && compartilhar) {
+      conteudo = previaStory(modo === '2');
+      nota = modo === '2' ? 'Você compartilha pelo app com 2 toques; o link chega no seu WhatsApp quando o post sair.' : 'Story publicado sozinho logo depois do post.';
+    } else if (tipo === 'reels') { conteudo = previaReels(); nota = 'No perfil, o reels aparece cortado no centro.'; }
+    else conteudo = previaFeed();
+    previa.replaceChildren(conteudo);
+    el('previa-nota').textContent = nota;
+  }
+  el('previa-abas').querySelectorAll('[data-previa]').forEach((b) => b.addEventListener('click', () => { abaPrevia = b.dataset.previa; atualizarPrevia(); }));
+
+  // Configurações que dependem do formato e do "quando publicar".
+  function atualizarConfig() {
+    const tipo = tipoAtual();
+    const marcado = el('compartilhar')?.checked;
+    el('compartilhar-modos').hidden = !marcado;
+    el('sem-config').hidden = !(el('repetir-story').hidden && capa.hidden);
+    const agora = form.querySelector('input[name="quando"][value="agora"]')?.checked;
+    el('campo-data').hidden = Boolean(agora);
+    const principal = el('botao-principal');
+    principal.querySelector('span').textContent = agora ? principal.dataset.textoAgora : principal.dataset.textoAgendar;
+    el('bloco-legenda').classList.toggle('bloco--story', tipo === 'story');
+  }
+  form.querySelectorAll('input[name="quando"], input[name="compartilhar_modo"], #compartilhar, input[name="agendado_para"]').forEach((i) => i.addEventListener('change', () => { atualizarConfig(); atualizarPrevia(); }));
 
   function contar() {
     el('contador').textContent = legenda.value.length.toLocaleString('pt-BR');
@@ -228,6 +386,7 @@
     rotuloTipo();
     desenharCapa();
     desenharFormato();
+    atualizarConfig();
     atualizarPrevia();
   }
 
@@ -313,7 +472,7 @@
     window.SocialDrive.abrir({
       modo, csrf, limite: Math.max(1, 10 - midias.length),
       aoConfirmar: (lista) => {
-        const novos = lista.map((m) => ({ id: m.id, tipo: m.tipo, url: m.url, miniatura: m.url_miniatura, nome: m.nome }));
+        const novos = lista.map((m) => ({ id: m.id, tipo: m.tipo, url: m.url, miniatura: m.url_miniatura, nome: m.nome, largura: m.largura, altura: m.altura }));
         if (modo === 'capa') {
           capaMidia = novos[0] || capaMidia;
           abaCapa = 'imagem';

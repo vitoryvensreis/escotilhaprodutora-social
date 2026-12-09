@@ -549,6 +549,28 @@ await caso('feed: imagem vertical não passa na aprovação como post', async ()
   assert.ok(editor.includes('id="formato-escolha"'));
 });
 
+await caso('editor: publicar agora já aprovado e lembrete para compartilhar o post nos stories', async () => {
+  const novo = await (await fetch(`${base}/posts/novo`, { headers: { cookie } })).text();
+  for (const id of ['bloco-legenda', 'bloco-config', 'compartilhar-modos', 'campo-data', 'botao-principal', 'previa-abas', 'previa']) assert.ok(novo.includes(`id="${id}"`), id);
+  const up = await (await fetch(`${base}/midias`, { method: 'POST', headers: { cookie, 'X-Csrf': csrf, 'Content-Type': 'image/png' }, body: await png(1080, 1350) })).json();
+  const criar = await fetch(`${base}/posts`, { method: 'POST', headers: { cookie }, redirect: 'manual',
+    body: new URLSearchParams({ csrf, legenda: 'Agora', midia_ids: String(up.id), quando: 'agora', agendado_para: amanha15(), compartilhar_story: '1', compartilhar_modo: '2', acao: 'aprovar' }) });
+  assert.equal(criar.status, 303);
+  const id = Number(/\/posts\/(\d+)/.exec(criar.headers.get('location')!)![1]);
+  const p = banco.post(id)!;
+  assert.equal(p.status, 'aprovado', 'botão principal aprova');
+  assert.equal(p.compartilhar_story, 2);
+  assert.ok(new Date(p.agendado_para).getTime() - Date.now() < 120_000, 'sai em até 2 minutos');
+  const avisos: string[] = [];
+  const pub2 = new Publicador(banco, midias, graph, { igUserId: IG, tentativasMax: 3, esperaStatusMs: 10, avisar: async (t: string) => { avisos.push(t); } } as any);
+  banco.atualizarPost(id, { agendado_para: new Date(Date.now() - 1000).toISOString() });
+  await pub2.rodar();
+  const depois = banco.post(id)!;
+  assert.equal(depois.status, 'publicado');
+  assert.equal(depois.story_post_id, null, 'modo 2 não cria story automático');
+  assert.ok(avisos.some((t) => t.includes(depois.permalink!) && t.includes('Adicionar ao story')), avisos.join('|'));
+});
+
 await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () => {
   const recebidos: any[] = [];
   const waha = createServer(async (req, res) => {

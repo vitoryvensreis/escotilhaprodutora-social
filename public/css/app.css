@@ -297,12 +297,87 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 
 .contadores { margin: -6px 0 0; }
 .aviso-story { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--raio-p); background: #fff0e6; border: 2px solid var(--laranja); margin: 0; font-size: .9rem; }
-.previa { border: 2px solid var(--carvao); border-radius: var(--raio); overflow: hidden; background: #fff; max-width: 360px; justify-self: center; width: 100%; box-shadow: var(--sombra-p); }
-.previa__topo { padding: 8px 12px; font-weight: 800; font-size: .85rem; display: flex; gap: 6px; align-items: center; border-bottom: 1.5px solid var(--linha); }
-.previa__midia { aspect-ratio: 4 / 5; background: #f1e8d8; display: flex; align-items: center; justify-content: center; color: var(--discreto); }
-.previa--story .previa__midia { aspect-ratio: 9 / 16; }
-.previa__midia img { width: 100%; height: 100%; object-fit: cover; }
-.previa__legenda { margin: 0; padding: 10px 12px 14px; font-size: .82rem; white-space: pre-line; max-height: 120px; overflow: hidden; }
+.bloco--story #campo-legenda, .bloco--story #contadores { display: none; }
+.visualmente-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- editor: coluna de passos + prévia ---------- */
+.editor__coluna { display: grid; gap: 22px; min-width: 0; }
+.passo { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-right: 10px; border-radius: 999px; background: var(--laranja); color: #fff; border: 2px solid var(--carvao); font: 800 .85rem var(--fonte); vertical-align: 2px; }
+.compartilhar { display: grid; gap: 10px; }
+.compartilhar__modos { display: grid; gap: 8px; padding-left: 14px; border-left: 3px solid var(--laranja); }
+.opcao-radio { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--raio-p); border: 2px solid var(--linha-forte); background: #fff; cursor: pointer; }
+.opcao-radio input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--laranja-botao); flex: none; padding: 0; }
+.opcao-radio input:focus { box-shadow: none; }
+.opcao-radio small { display: block; color: var(--discreto); font-size: .82rem; margin-top: 2px; }
+.opcao-radio:has(input:checked) { border-color: var(--carvao); box-shadow: var(--sombra-p); }
+.quando { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 560px) { .quando { grid-template-columns: 1fr; } }
+.editor__botoes { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; padding-top: 6px; }
+
+.editor__previa { display: grid; gap: 12px; justify-items: center; min-width: 0; }
+@media (min-width: 1080px) { .editor__previa { position: sticky; top: 18px; } }
+.previa-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; max-width: 360px; }
+.previa-topo h2 { margin: 0; }
+.previa-nota { max-width: 340px; text-align: center; margin: 0; }
+.previa-nota:empty { display: none; }
+.celular { width: 100%; max-width: 360px; padding: 10px; border-radius: 34px; background: var(--carvao); box-shadow: var(--sombra); }
+
+/* ---------- imitação do Instagram (cores do app, não da marca) ---------- */
+.ig { --ig-texto: #000; --ig-cinza: #737373; position: relative; overflow: hidden; border-radius: 24px; background: #fff; color: var(--ig-texto); font: 14px/1.35 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+.ig .ic { width: 24px; height: 24px; stroke-width: 1.8; }
+.ig__avatar { flex: none; width: 32px; height: 32px; border-radius: 50%; padding: 2px; background: conic-gradient(#feda75, #fa7e1e, #d62976, #962fbf, #feda75); display: inline-flex; }
+.ig__avatar span { flex: 1; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid #fff; background: var(--laranja); color: #fff; font: 800 13px var(--fonte-titulo); }
+.ig__topo { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.ig__topo strong { font-size: 13.5px; }
+.ig__mais { margin-left: auto; }
+.ig__midia { position: relative; background: #efefef; display: flex; align-items: center; justify-content: center; color: var(--ig-cinza); aspect-ratio: 4 / 5; }
+.ig__foto { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ig__foto--vazia { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; color: var(--ig-cinza); }
+.ig__contador { position: absolute; top: 12px; right: 12px; padding: 3px 9px; border-radius: 999px; background: rgba(0,0,0,.7); color: #fff; font-size: 12px; font-weight: 600; }
+.ig__seta { position: absolute; top: 50%; translate: 0 -50%; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(255,255,255,.85); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: #000; padding: 0; }
+.ig__seta .ic { width: 16px; height: 16px; }
+.ig__seta--esquerda { left: 10px; }
+.ig__seta--direita { right: 10px; }
+.ig__acoes { display: flex; align-items: center; gap: 14px; padding: 10px 12px 4px; }
+.ig__espaco { flex: 1; }
+.ig__pontos { flex: 1; display: flex; justify-content: center; gap: 4px; margin-right: 38px; }
+.ig__pontos i { width: 6px; height: 6px; border-radius: 50%; background: #c7c7c7; }
+.ig__pontos i.ativo { background: #0095f6; }
+.ig__legenda { margin: 0; padding: 4px 12px; overflow-wrap: anywhere; }
+.ig__tag { color: #00376b; }
+.ig__vazio { color: var(--ig-cinza); }
+.ig__data { margin: 2px 12px 14px; color: var(--ig-cinza); font-size: 11px; text-transform: uppercase; letter-spacing: .02em; }
+
+.ig--vertical { aspect-ratio: 9 / 16; background: #111; color: #fff; display: flex; flex-direction: column; justify-content: flex-end; }
+.ig__fundo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ig--vertical > .ic--grande { position: absolute; inset: 0; margin: auto; color: rgba(255,255,255,.5); }
+.ig--reels::after, .ig--story::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(transparent 55%, rgba(0,0,0,.65)); }
+.ig--story::after { background: linear-gradient(rgba(0,0,0,.35), transparent 18%, transparent 82%, rgba(0,0,0,.4)); }
+.ig__titulo { position: absolute; top: 14px; left: 14px; z-index: 2; font-weight: 700; font-size: 18px; }
+.ig__lado { position: absolute; right: 10px; bottom: 90px; z-index: 2; display: grid; gap: 20px; }
+.ig__lado .ic { width: 26px; height: 26px; }
+.ig__base { position: relative; z-index: 2; padding: 0 56px 14px 12px; display: grid; gap: 6px; }
+.ig__quem { display: flex; align-items: center; gap: 8px; }
+.ig__quem strong { font-size: 13.5px; }
+.ig__seguir { padding: 3px 10px; border: 1px solid rgba(255,255,255,.8); border-radius: 8px; font-size: 12.5px; font-weight: 600; }
+.ig__legenda--clara { padding: 0; }
+.ig__legenda--clara .ig__tag, .ig__legenda--clara .ig__vazio { color: #fff; }
+.ig__audio { margin: 0; display: flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.ig .ic--p { width: 14px; height: 14px; }
+
+.ig__barras { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 2; display: flex; gap: 3px; }
+.ig__barras i { flex: 1; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #fff 40%, rgba(255,255,255,.4) 40%); }
+.ig__topo--story { position: absolute; top: 18px; left: 0; right: 0; z-index: 2; }
+.ig__tempo { color: rgba(255,255,255,.75); font-size: 13px; }
+.ig__resposta { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; padding: 12px; }
+.ig__campo { flex: 1; padding: 9px 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 999px; font-size: 13px; }
+.ig--story-marca, .ig--story-card { background: var(--laranja) repeating-linear-gradient(115deg, transparent 0 34px, rgba(255,255,255,.12) 34px 37px); }
+.ig__emoldurada { position: absolute; left: 9%; right: 9%; top: 50%; translate: 0 -50%; width: 82%; border: 3px solid var(--carvao); box-shadow: 6px 8px 0 var(--carvao); border-radius: 6px; }
+.ig__cartao { position: absolute; left: 14%; right: 14%; top: 50%; translate: 0 -50%; z-index: 1; background: #fff; color: #000; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.ig__cartao .ig__topo { padding: 8px 10px; }
+.ig__cartao .ig__avatar { width: 26px; height: 26px; }
+.ig__cartao img, .ig__cartao .ig__foto--vazia { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; display: block; background: #efefef; }
+.ig__legenda--curta { font-size: 12px; padding: 6px 10px 10px; }
 
 /* ---------- diálogo do Drive ---------- */
 .dialogo { width: min(920px, calc(100vw - 24px)); max-height: calc(100vh - 40px); border: 2px solid var(--carvao); border-radius: var(--raio); padding: 0; box-shadow: 8px 10px 0 var(--carvao); background: var(--superficie); }
@@ -414,3 +489,4 @@ td.col-legenda { white-space: normal; min-width: 220px; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.ig .ic--grande { width: 40px; height: 40px; }

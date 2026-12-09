@@ -21,8 +21,14 @@ export type DadosPost = {
   capa_midia_id?: number | null;
   thumb_offset_ms?: number | null;
   formato?: 'feed' | 'story' | null;     // 1 mídia: feed (post/reels) ou stories
-  compartilhar_story?: boolean;           // depois de publicar no feed, repete nos stories
+  compartilhar_story?: boolean | number;  // 0 não; 1 story automático com a mídia; 2 lembrete para compartilhar o post
 };
+
+// true (MCP) = story automático (1); 2 = lembrete no WhatsApp para compartilhar o próprio post.
+function modoStory(v: boolean | number | undefined | null): number {
+  if (v === 2) return 2;
+  return v ? 1 : 0;
+}
 
 // 1 vídeo = reels, 1 imagem = post, 2 ou mais = carrossel. Com formato "story", 1 mídia vira stories.
 export function tipoAutomatico(midias: Pick<Midia, 'tipo'>[], formato?: 'feed' | 'story' | null): TipoPost | null {
@@ -113,7 +119,7 @@ export class Servico {
       this.banco.atualizarPost(novo, {
         capa_midia_id: tipo === 'reels' ? dados.capa_midia_id ?? null : null,
         thumb_offset_ms: tipo === 'reels' ? dados.thumb_offset_ms ?? null : null,
-        compartilhar_story: tipo !== 'story' && dados.compartilhar_story ? 1 : 0,
+        compartilhar_story: tipo !== 'story' ? modoStory(dados.compartilhar_story) : 0,
       });
       return novo;
     });
@@ -131,7 +137,7 @@ export class Servico {
     const campos: Partial<Post> = {};
     if (dados.tipo !== undefined || dados.midia_ids || dados.formato) campos.tipo = this.resolverTipo(dados.tipo, midias, dados.formato, p.tipo);
     const tipoFinal = campos.tipo ?? p.tipo;
-    if (dados.compartilhar_story !== undefined) campos.compartilhar_story = dados.compartilhar_story ? 1 : 0;
+    if (dados.compartilhar_story !== undefined) campos.compartilhar_story = modoStory(dados.compartilhar_story);
     if (tipoFinal === 'story') campos.compartilhar_story = 0;
     if (dados.legenda !== undefined) campos.legenda = dados.legenda;
     if (dados.agendado_para !== undefined) campos.agendado_para = dados.agendado_para;

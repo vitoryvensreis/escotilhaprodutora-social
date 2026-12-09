@@ -92,7 +92,10 @@ export class Publicador {
       });
       this.banco.log('sistema', 'publicado', post.id, { ig_media_id: pub.id });
       this.proximaTentativa.delete(post.id);
-      if (post.compartilhar_story && post.tipo !== 'story') await this.agendarStoryDoPost(post, midias);
+      if (post.compartilhar_story === 1 && post.tipo !== 'story') await this.agendarStoryDoPost(post, midias);
+      if (post.compartilhar_story === 2 && post.tipo !== 'story') {
+        this.op.avisar(`Social @deliveryzim: o post #${post.id} acabou de sair.${permalink ? `\n${permalink}` : ''}\nPara compartilhar nos stories: abra o link no app do Instagram, toque no avião de papel e em "Adicionar ao story".`);
+      }
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

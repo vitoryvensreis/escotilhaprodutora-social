@@ -92,7 +92,7 @@ export class Midias {
   // Endereço para mostrar no painel: a miniatura, se houver; senão o próprio arquivo.
   urlMiniatura(m: { arquivo: string; miniatura: string | null; tipo: string; local_removido: number }): string | null {
     if (m.miniatura) return this.urlPublica(m.miniatura);
-    if (m.tipo === 'imagem' && !m.local_removido) return this.urlPublica(m.arquivo);
+    if (m.tipo === 'imagem') return this.urlPublica(m.arquivo);
     return null;
   }
 
