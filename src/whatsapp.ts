@@ -20,6 +20,37 @@ export class Avisos {
     return Boolean(this.cfg.url && this.cfg.apiKey && this.cfg.para);
   }
 
+  private base(): string {
+    return (this.cfg.url as string).replace(/\/+$/, '');
+  }
+
+  // O WhatsApp pode registrar o número com ou sem o 9 extra: pergunta ao WAHA qual é o certo e guarda.
+  private async destino(): Promise<string> {
+    const para = this.cfg.para as string;
+    try {
+      const g = JSON.parse(this.banco.getConfig('aviso_chat_id') ?? 'null') as { para: string; chatId: string } | null;
+      if (g && g.para === para && g.chatId) return g.chatId;
+    } catch { /* ignora */ }
+    const candidatos = [para];
+    if (para.startsWith('55') && para.length === 12) candidatos.push(`${para.slice(0, 4)}9${para.slice(4)}`);
+    if (para.startsWith('55') && para.length === 13 && para[4] === '9') candidatos.push(`${para.slice(0, 4)}${para.slice(5)}`);
+    for (const c of candidatos) {
+      try {
+        const r = await fetch(`${this.base()}/api/contacts/check-exists?phone=${c}&session=${encodeURIComponent(this.cfg.sessao)}`, {
+          headers: { 'X-Api-Key': this.cfg.apiKey as string }, signal: AbortSignal.timeout(15_000),
+        });
+        if (!r.ok) continue;
+        const j = await r.json() as { numberExists?: boolean; chatId?: string };
+        if (j.numberExists && j.chatId) {
+          const chatId = j.chatId.replace(/@s\.whatsapp\.net$/, '@c.us');
+          this.banco.setConfig('aviso_chat_id', JSON.stringify({ para, chatId }));
+          return chatId;
+        }
+      } catch { /* tenta o próximo */ }
+    }
+    return `${para}@c.us`;
+  }
+
   // Devolve true se o WAHA aceitou. Nunca lança: aviso não pode derrubar quem chamou.
   async enviar(texto: string, origem: string): Promise<{ ok: boolean; erro?: string }> {
     if (!this.configurado) return { ok: false, erro: 'WhatsApp não configurado (WAHA_URL, WAHA_API_KEY e AVISO_WHATSAPP no .env).' };
@@ -30,14 +61,17 @@ export class Avisos {
     const enviados = Number(this.banco.getConfig(chave) ?? 0);
     if (enviados >= LIMITE_DIA) return { ok: false, erro: `Limite de ${LIMITE_DIA} avisos por dia atingido.` };
     try {
-      const r = await fetch(`${(this.cfg.url as string).replace(/\/+$/, '')}/api/sendText`, {
+      const chatId = await this.destino();
+      const r = await fetch(`${this.base()}/api/sendText`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Api-Key': this.cfg.apiKey as string },
-        body: JSON.stringify({ session: this.cfg.sessao, chatId: `${this.cfg.para}@c.us`, text: limpo }),
+        body: JSON.stringify({ session: this.cfg.sessao, chatId, text: limpo }),
         signal: AbortSignal.timeout(20_000),
       });
       if (!r.ok) {
-        const erro = `WAHA respondeu ${r.status}`;
+        const detalhe = (await r.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200);
+        const erro = `WAHA respondeu ${r.status}${detalhe ? `: ${detalhe}` : ''}`;
+        this.banco.setConfig('aviso_chat_id', null);
         this.banco.log('sistema', 'falha_aviso_whatsapp', null, { origem, erro });
         return { ok: false, erro };
       }

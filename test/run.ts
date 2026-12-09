@@ -508,6 +508,11 @@ await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () 
   const recebidos: any[] = [];
   const waha = createServer(async (req, res) => {
     let corpo = ''; for await (const c of req) corpo += c;
+    if (req.url!.startsWith('/api/contacts/check-exists')) {
+      const tel = new URL(req.url!, 'http://x').searchParams.get('phone');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(tel === '5585999990000' ? { numberExists: true, chatId: '558599990000@c.us' } : { numberExists: false }));
+    }
     recebidos.push({ url: req.url, chave: req.headers['x-api-key'], corpo: JSON.parse(corpo) });
     res.writeHead(201, { 'Content-Type': 'application/json' }); res.end('{"id":"x"}');
   });
@@ -521,7 +526,7 @@ await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () 
   assert.equal(recebidos.length, 1);
   assert.equal(recebidos[0].url, '/api/sendText');
   assert.equal(recebidos[0].chave, 'chave-waha');
-  assert.deepEqual(recebidos[0].corpo, { session: 'deliveryzim', chatId: '5585999990000@c.us', text: 'Relatório da semana' }, 'destino fixo, ignora chatId pedido');
+  assert.deepEqual(recebidos[0].corpo, { session: 'deliveryzim', chatId: '558599990000@c.us', text: 'Relatório da semana' }, 'destino fixo (como o WhatsApp registrou), ignora chatId pedido');
   const sem = new Avisos(banco, { url: null, apiKey: null, sessao: 'x', para: null });
   assert.equal((await sem.enviar('oi', 'teste')).ok, false);
   waha.close();
