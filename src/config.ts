@@ -27,6 +27,9 @@ export type Config = {
   wahaApiKey: string | null;
   wahaSessao: string;
   avisoWhatsapp: string | null;
+  geminiApiKey: string | null;
+  geminiModeloImagem: string;
+  geminiLimiteDia: number;
 };
 
 export function carregarConfig(): Config {
@@ -53,5 +56,8 @@ export function carregarConfig(): Config {
     wahaApiKey: process.env.WAHA_API_KEY || null,
     wahaSessao: process.env.WAHA_SESSAO || 'default',
     avisoWhatsapp: (process.env.AVISO_WHATSAPP || '').replace(/\D/g, '') || null,
+    geminiApiKey: process.env.GEMINI_API_KEY || null,
+    geminiModeloImagem: process.env.GEMINI_MODELO_IMAGEM || 'gemini-3.1-flash-image',
+    geminiLimiteDia: Number(process.env.GEMINI_LIMITE_DIA || 30),
   };
 }

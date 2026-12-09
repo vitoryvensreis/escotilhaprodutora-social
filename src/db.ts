@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { agoraIso } from './util.ts';
 
-export type StatusPost = 'rascunho' | 'aguardando_aprovacao' | 'aprovado' | 'publicando' | 'publicado' | 'erro' | 'cancelado';
+export type StatusPost = 'aguardando_arte' | 'ajuste' | 'rascunho' | 'aguardando_aprovacao' | 'aprovado' | 'publicando' | 'publicado' | 'erro' | 'cancelado';
 export type TipoPost = 'imagem' | 'carrossel' | 'reels' | 'story';
 export type Origem = 'painel' | 'claude' | 'hermes' | 'mcp' | 'sistema';
 
@@ -29,6 +29,9 @@ export type Post = {
   compartilhar_story: number;
   origem_post_id: number | null;
   story_post_id: number | null;
+  briefing: string | null;
+  motivo_ajuste: string | null;
+  ajustes: number;
 };
 
 export type Midia = {
@@ -173,6 +176,10 @@ const MIGRACOES: string[] = [
   ALTER TABLE metricas_conta ADD COLUMN views_por_formato TEXT;
   ALTER TABLE metricas_conta ADD COLUMN interacoes_por_formato TEXT;
   ALTER TABLE metricas_conta ADD COLUMN cliques_por_botao TEXT;`,
+  // v0.4: fluxo dos agentes (pauta esperando arte, pedido de ajuste com motivo).
+  `ALTER TABLE posts ADD COLUMN briefing TEXT;
+  ALTER TABLE posts ADD COLUMN motivo_ajuste TEXT;
+  ALTER TABLE posts ADD COLUMN ajustes INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export class Banco {

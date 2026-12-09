@@ -6,6 +6,8 @@ import type { Resumo, Kpi, DiaConta, PostMetrica } from '../analise.ts';
 import { escapar as e, formatarDataLocal, paraInputLocal, partesNoFuso } from '../util.ts';
 
 export const ROTULO_STATUS: Record<StatusPost, string> = {
+  aguardando_arte: 'Esperando arte',
+  ajuste: 'Ajuste pedido',
   rascunho: 'Rascunho',
   aguardando_aprovacao: 'Aguardando aprovação',
   aprovado: 'Aprovado',
@@ -102,7 +104,7 @@ function miniatura(p: PostCompleto, classe = 'mini'): string {
 }
 
 function tipoTexto(p: PostCompleto): string {
-  const extra = p.tipo === 'carrossel' ? ` · ${p.midias.length}` : p.compartilhar_story ? ' + stories' : '';
+  const extra = p.tipo === 'carrossel' && p.midias.length ? ` · ${p.midias.length}` : p.compartilhar_story ? ' + stories' : '';
   return `${icone(ICONE_TIPO[p.tipo] ?? 'imagem', 'ic ic--p')} ${ROTULO_TIPO[p.tipo]}${extra}`;
 }
 
@@ -172,6 +174,7 @@ export function paginaCalendario(op: {
     </header>
     ${avisoFila}
     <div class="legenda-status" aria-hidden="true">
+      <span><i class="ponto ponto--aguardando_arte"></i>Esperando arte</span><span><i class="ponto ponto--ajuste"></i>Ajuste pedido</span>
       <span><i class="ponto ponto--rascunho"></i>Rascunho</span><span><i class="ponto ponto--aguardando_aprovacao"></i>Aguardando</span>
       <span><i class="ponto ponto--aprovado"></i>Aprovado</span><span><i class="ponto ponto--publicado"></i>Publicado</span><span><i class="ponto ponto--erro"></i>Erro</span>
     </div>
@@ -182,7 +185,7 @@ export function paginaCalendario(op: {
 
 // ---------- fila ----------
 function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
-  const podeAprovar = ['rascunho', 'aguardando_aprovacao', 'erro'].includes(p.status);
+  const podeAprovar = ['rascunho', 'aguardando_aprovacao', 'erro'].includes(p.status) && p.midias.length > 0;
   return `
   <article class="post">
     <a href="/posts/${p.id}" class="post__mini">${miniatura(p)}</a>
@@ -191,6 +194,8 @@ function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
       <a href="/posts/${p.id}" class="post__data">${e(formatarDataLocal(p.agendado_para, fuso) || 'Sem data')}</a>
       <p class="post__legenda">${p.tipo === 'story' ? (p.origem_post_id ? `Stories que repete o post #${p.origem_post_id}` : 'Stories (sem legenda)') : `${e(p.legenda.slice(0, 180))}${p.legenda.length > 180 ? '…' : ''}`}</p>
       ${p.erro ? `<p class="post__erro">${icone('alerta', 'ic ic--p')} ${e(p.erro)}</p>` : ''}
+      ${p.status === 'ajuste' && p.motivo_ajuste ? `<p class="post__ajuste">${icone('comentario', 'ic ic--p')} <span>Você pediu: ${e(p.motivo_ajuste)}. O agente vai corrigir e mandar de novo.</span></p>` : ''}
+      ${p.status === 'aguardando_arte' ? `<p class="post__ajuste">${icone('relogio', 'ic ic--p')} <span>A legenda está pronta; a arte está sendo produzida.</span></p>` : ''}
       ${p.permalink ? `<a href="${e(p.permalink)}" target="_blank" rel="noopener" class="link-externo">Ver no Instagram ${icone('externo', 'ic ic--p')}</a>` : ''}
     </div>
     <div class="post__acoes">
@@ -200,7 +205,7 @@ function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
   </article>`;
 }
 
-export function paginaFila(op: { aguardando: PostCompleto[]; proximos: PostCompleto[]; erros: PostCompleto[]; recentes: PostCompleto[]; fuso: string; csrf: string; tokenStatus: string | null; tokenErro: string | null; aviso?: string | null; erro?: string | null }): string {
+export function paginaFila(op: { comAgentes: PostCompleto[]; aguardando: PostCompleto[]; proximos: PostCompleto[]; erros: PostCompleto[]; recentes: PostCompleto[]; fuso: string; csrf: string; tokenStatus: string | null; tokenErro: string | null; aviso?: string | null; erro?: string | null }): string {
   const bloco = (titulo: string, lista: PostCompleto[], vazio: string, extra = '') => `
     <section class="bloco">
       <div class="bloco__topo"><h2>${titulo} <span class="contagem">${lista.length}</span></h2>${extra}</div>
@@ -220,6 +225,7 @@ export function paginaFila(op: { aguardando: PostCompleto[]; proximos: PostCompl
     <header class="topo-pagina"><h1>Fila</h1><div class="topo-pagina__acoes"><a class="botao botao--principal" href="/posts/novo">${icone('mais')}Novo post</a></div></header>
     ${op.erros.length ? bloco('Com erro', op.erros, '') : ''}
     ${bloco('Aguardando sua aprovação', op.aguardando, 'Nada esperando aprovação.', aprovarSemana)}
+    ${op.comAgentes.length ? bloco('Com os agentes', op.comAgentes, '', '<p class="discreto">Pautas esperando arte e ajustes que você pediu. Voltam para aprovação sozinhos.</p>') : ''}
     ${bloco('Próximos aprovados', op.proximos, 'Nenhum post aprovado para os próximos dias.')}
     ${bloco('Publicados recentemente', op.recentes, 'Nenhum post publicado nos últimos 14 dias.')}`,
   });
@@ -232,7 +238,7 @@ function midiaJson(m: MidiaVisivel) {
 
 export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf: string; dataInicial?: string | null; driveConectado: boolean; erro?: string | null; aviso?: string | null; pendentes: number }): string {
   const p = op.post;
-  const editavel = !p || ['rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'].includes(p.status);
+  const editavel = !p || ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'].includes(p.status);
   const dados = {
     midias: (p?.midias ?? []).map(midiaJson),
     capa: p?.capa ? midiaJson(p.capa) : null,
@@ -248,7 +254,7 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
       ${['aguardando_aprovacao', 'aprovado'].includes(p.status) ? `
         <form method="post" action="/posts/${p.id}/devolver" class="form-linha">
           ${csrfInput(op.csrf)}
-          <input type="text" name="motivo" placeholder="O que ajustar (opcional)" aria-label="O que ajustar">
+          <input type="text" name="motivo" required maxlength="1000" placeholder="O que ajustar (o agente corrige e manda de novo)" aria-label="O que ajustar">
           <button class="botao">Pedir ajuste</button>
         </form>` : ''}
       ${editavel ? `<form method="post" action="/posts/${p.id}/cancelar" data-confirmar="Tirar este post da fila?">${csrfInput(op.csrf)}<button class="botao botao--perigo">${icone('lixeira')}Cancelar post</button></form>` : ''}
@@ -260,7 +266,11 @@ export function paginaEditor(op: { post: PostCompleto | null; fuso: string; csrf
       ${p.permalink ? `<a href="${e(p.permalink)}" target="_blank" rel="noopener" class="link-externo">Ver no Instagram ${icone('externo', 'ic ic--p')}</a>` : ''}
     </div>
     ${p.erro ? `<p class="alerta alerta--erro">${icone('alerta')}<span>${e(p.erro)}</span></p>` : ''}
-    ${p.observacao ? `<p class="nota"><strong>Observação:</strong> ${e(p.observacao)}</p>` : ''}` : '';
+    ${p.status === 'ajuste' ? `<p class="alerta alerta--ajuste">${icone('comentario')}<span><strong>Ajuste pedido:</strong> ${e(p.motivo_ajuste ?? '')} O agente vai corrigir e mandar de novo para aprovação.</span></p>` : ''}
+    ${p.status === 'aguardando_arte' ? `<p class="alerta alerta--ajuste">${icone('relogio')}<span><strong>Esperando arte.</strong> A arte é produzida a partir do briefing abaixo e o post volta para sua aprovação.</span></p>` : ''}
+    ${p.ajustes && p.status !== 'ajuste' && p.motivo_ajuste ? `<p class="nota"><strong>Corrigido depois do seu pedido</strong> (${p.ajustes}x): ${e(p.motivo_ajuste)}</p>` : ''}
+    ${p.observacao ? `<p class="nota"><strong>Observação:</strong> ${e(p.observacao)}</p>` : ''}
+    ${p.briefing ? `<details class="briefing"${p.status === 'aguardando_arte' ? ' open' : ''}><summary>Briefing da arte</summary><div class="briefing__texto">${e(p.briefing)}</div></details>` : ''}` : '';
   const botaoDrive = op.driveConectado
     ? `<button type="button" class="botao" data-abrir-drive="feed">${icone('drive')}Escolher do Drive</button>`
     : `<a class="botao" href="/configuracoes">${icone('drive')}Conectar o Drive</a>`;

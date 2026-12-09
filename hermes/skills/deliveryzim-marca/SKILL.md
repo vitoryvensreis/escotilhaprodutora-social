@@ -1,12 +1,12 @@
 ---
 name: deliveryzim-marca
 description: Identidade, público, tom e regras do Instagram @deliveryzim. Carregue antes de escrever qualquer legenda, pauta ou análise do @deliveryzim.
-version: 1.0.0
+version: 1.1.0
 author: Escotilha Produtora
 metadata:
   hermes:
     tags: [instagram, deliveryzim, marca]
-    related_skills: [deliveryzim-pauta, deliveryzim-relatorio]
+    related_skills: [deliveryzim-pauta, deliveryzim-ajustes, deliveryzim-revisor, deliveryzim-relatorio]
 ---
 # Deliveryzim no Instagram
 
@@ -44,13 +44,23 @@ Limites do Instagram: até 2.200 caracteres e 30 hashtags.
 ## Formatos e horários
 - Carrossel engaja melhor: preferir carrossel (até 10 imagens, ideal 5).
 - Reels para vídeos de tela/fluxo; stories para bastidores, enquete em texto e reforço de post ("Também mostrar nos stories").
-- Horários padrão: dias úteis 15h, fim de semana 10h (Fortaleza). Use `horarios_livres` para pegar a vaga.
+- Horários: vêm da análise das métricas. Use sempre `horarios_livres` para pegar a vaga.
 - 1 publicação por dia no máximo.
 
 ## Visual (para pedir arte)
 - Arte 1080x1350 (4:5). Cores: laranja #FF5825 dominante, fundo escuro quente #1d100d, creme #FFF3E6.
 - Títulos grossos em caixa alta, uma parte destacada em laranja. Rodapé: "CLICA NO LINK DA BIO E SAIBA MAIS".
 - Telas do sistema sempre reais, nunca inventadas. Sem fotos de banco de imagem.
+- A arte é montada pelo Claude com os modelos da marca e a logo oficial (nunca redesenhada). O Gemini só gera imagens de apoio sem texto e sem logo (comida, ambiente, pessoas), quando o briefing pedir.
+- Carrossel contínuo: a cor do fundo muda de um slide para o outro (escuro, creme, laranja...), elementos atravessam a divisa, texto alinhado à esquerda, à direita ou centralizado, alternando.
+
+## Fluxo dos agentes no painel
+1. Pauta (sexta): o redator cria cada post com `criar_pauta` (legenda pronta + briefing da arte). Status "Esperando arte".
+2. Arte: o Claude produz e usa `anexar_arte`. O post vai para "Aguardando aprovação".
+3. Revisão: o revisor confere texto e regras antes do Vitor ver.
+4. Vitor aprova ou pede ajuste com o motivo (status "Ajuste pedido", campo `motivo_ajuste`).
+5. Ajuste: legenda ou horário, corrija com `editar_post` (volta para aprovação); arte, reescreva o briefing com `pedir_nova_arte` (o Claude refaz).
+Ninguém além do Vitor aprova ou publica.
 
 ## Temas já usados (não repetir o mesmo ângulo em menos de 6 semanas)
 Antes de propor tema, leia `listar_posts` (publicados e agendados) e o campo `observacao` de cada post.

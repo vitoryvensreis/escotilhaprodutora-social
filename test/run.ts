@@ -652,6 +652,87 @@ await caso('horários: calculados pelas métricas, agente ajusta com motivo, pai
   assert.equal(horariosAtivos(banco, config.horariosPadrao).definicao, null);
 });
 
+await caso('agentes: pauta sem arte, arte anexada, ajuste com motivo e correção', async () => {
+  const quando = new Date(Date.now() + 5 * 86400_000).toISOString();
+  const pauta = await rpc({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'criar_pauta', arguments: { legenda: 'Legenda da pauta #deliveryzim', briefing: 'Slide 1: CAPA...\nSlide 2: ...', agendado_para: quando, observacao: 'Tema: caixa' } } });
+  const pid = pauta.corpo.result.structuredContent.id;
+  assert.equal(banco.post(pid)!.status, 'aguardando_arte');
+  assert.equal(banco.post(pid)!.briefing!.startsWith('Slide 1'), true);
+  assert.throws(() => servico.aprovar(pid), /esperando a arte/);
+  const semBriefing = await rpc({ jsonrpc: '2.0', id: 51, method: 'tools/call', params: { name: 'criar_pauta', arguments: { briefing: ' ', agendado_para: quando } } });
+  assert.equal(semBriefing.corpo.result.isError, true);
+  // arte vertical não serve para o feed: recusada já ao anexar
+  const alta = await midias.salvar(await png(1080, 1920));
+  const ruim = await rpc({ jsonrpc: '2.0', id: 52, method: 'tools/call', params: { name: 'anexar_arte', arguments: { id: pid, midia_ids: [alta.id] } } });
+  assert.equal(ruim.corpo.result.isError, true);
+  const a1 = await midias.salvar(await png(1080, 1350));
+  const a2 = await midias.salvar(await png(1080, 1350));
+  const ok = await rpc({ jsonrpc: '2.0', id: 53, method: 'tools/call', params: { name: 'anexar_arte', arguments: { id: pid, midia_ids: [a1.id, a2.id] } } }, 'mcp-teste', '/mcp?origem=claude');
+  assert.equal(ok.corpo.result.isError, undefined, JSON.stringify(ok.corpo));
+  assert.equal(banco.post(pid)!.status, 'aguardando_aprovacao');
+  assert.equal(banco.post(pid)!.tipo, 'carrossel');
+  // Vitor pede ajuste: motivo obrigatório e guardado à parte
+  const sem = await fetch(`${base}/posts/${pid}/devolver`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf, motivo: '' }), redirect: 'manual' });
+  assert.equal(sem.status, 303);
+  assert.equal(banco.post(pid)!.status, 'aguardando_aprovacao', 'sem motivo não devolve');
+  await fetch(`${base}/posts/${pid}/devolver`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf, motivo: 'Troque o título da capa' }), redirect: 'manual' });
+  let p = banco.post(pid)!;
+  assert.equal(p.status, 'ajuste');
+  assert.equal(p.motivo_ajuste, 'Troque o título da capa');
+  assert.equal(p.observacao, 'Tema: caixa', 'observação não é apagada');
+  assert.equal(p.ajustes, 1);
+  const fila = await (await fetch(`${base}/fila`, { headers: { cookie } })).text();
+  assert.ok(fila.includes('Com os agentes') && fila.includes('Troque o título da capa'));
+  const listados = await rpc({ jsonrpc: '2.0', id: 54, method: 'tools/call', params: { name: 'listar_posts', arguments: { status: ['ajuste'] } } });
+  assert.equal(listados.corpo.result.structuredContent.itens[0].motivo_ajuste, 'Troque o título da capa');
+  // ajuste de arte: volta para esperando arte com briefing novo
+  const nova = await rpc({ jsonrpc: '2.0', id: 55, method: 'tools/call', params: { name: 'pedir_nova_arte', arguments: { id: pid, briefing: 'Capa: novo título' } } });
+  assert.equal(nova.corpo.result.isError, undefined);
+  assert.equal(banco.post(pid)!.status, 'aguardando_arte');
+  await rpc({ jsonrpc: '2.0', id: 56, method: 'tools/call', params: { name: 'anexar_arte', arguments: { id: pid, midia_ids: [a1.id, a2.id] } } });
+  assert.equal(banco.post(pid)!.status, 'aguardando_aprovacao');
+  // ajuste só de legenda: editar_post devolve para aprovação
+  await fetch(`${base}/posts/${pid}/devolver`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf, motivo: 'Legenda mais curta' }), redirect: 'manual' });
+  await rpc({ jsonrpc: '2.0', id: 57, method: 'tools/call', params: { name: 'editar_post', arguments: { id: pid, legenda: 'Curta #deliveryzim' } } });
+  p = banco.post(pid)!;
+  assert.equal(p.status, 'aguardando_aprovacao');
+  assert.equal(p.ajustes, 2);
+  const editor = await (await fetch(`${base}/posts/${pid}`, { headers: { cookie } })).text();
+  assert.ok(editor.includes('Corrigido depois do seu pedido') && editor.includes('Briefing da arte'));
+  // a pauta ocupa a vaga do dia
+  const dia = (iso: string) => servico.chaveDia(iso);
+  assert.ok(!servico.horariosLivres(10).some((iso) => dia(iso) === dia(quando)));
+});
+
+await caso('gemini: gera imagem de apoio, guarda como mídia e respeita o limite do dia', async () => {
+  const pedidos: any[] = [];
+  const gem = createServer(async (req, res) => {
+    let corpo = ''; for await (const c of req) corpo += c;
+    pedidos.push({ url: req.url, chave: req.headers['x-goog-api-key'], corpo: JSON.parse(corpo) });
+    const img = (await png(1080, 1350)).toString('base64');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: img } }] } }] }));
+  });
+  await new Promise<void>((r) => gem.listen(0, '127.0.0.1', () => r()));
+  const { ImagensGemini } = await import('../src/gemini.ts');
+  const imagens = new ImagensGemini(banco, { apiKey: 'chave-gemini', modelo: 'gemini-3.1-flash-image', limiteDia: 1, url: `http://127.0.0.1:${(gem.address() as any).port}/v1beta` });
+  const m2 = new ServidorMcp(servico, midias, banco, config.fuso, drive, null, imagens);
+  const r = await m2.processar({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gerar_imagem', arguments: { descricao: 'pizza de calabresa saindo do forno a lenha, luz quente' } } }, 'claude');
+  assert.equal((r as any).result.isError, undefined, JSON.stringify(r));
+  assert.equal(pedidos[0].url, '/v1beta/models/gemini-3.1-flash-image:generateContent');
+  assert.equal(pedidos[0].chave, 'chave-gemini');
+  assert.deepEqual(pedidos[0].corpo.generationConfig.responseModalities, ['IMAGE']);
+  assert.match(pedidos[0].corpo.contents[0].parts[0].text, /sem nenhum texto/);
+  const id = (r as any).result.structuredContent.id;
+  assert.equal(banco.midia(id)!.tipo, 'imagem');
+  const r2 = await m2.processar({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'gerar_imagem', arguments: { descricao: 'outra imagem qualquer de restaurante' } } }, 'claude');
+  assert.equal((r2 as any).result.isError, true, 'limite do dia');
+  const sem = new ServidorMcp(servico, midias, banco, config.fuso, drive);
+  const r3 = await sem.processar({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gerar_imagem', arguments: { descricao: 'pizza de calabresa no forno' } } }, 'claude');
+  assert.equal((r3 as any).result.isError, true);
+  gem.close();
+});
+
 await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () => {
   const recebidos: any[] = [];
   const waha = createServer(async (req, res) => {

@@ -7,7 +7,9 @@ import { partesNoFuso, deInputLocal } from './util.ts';
 
 export class ErroRegra extends Error {}
 
-const EDITAVEIS: StatusPost[] = ['rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'];
+const EDITAVEIS: StatusPost[] = ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'erro'];
+// Status que ocupam a vaga do dia na agenda.
+export const ATIVOS: StatusPost[] = ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando'];
 const TIPOS: TipoPost[] = ['imagem', 'carrossel', 'reels', 'story'];
 
 export type MidiaVisivel = Midia & { url: string; url_miniatura: string | null };
@@ -19,6 +21,7 @@ export type DadosPost = {
   agendado_para?: string | null;
   midia_ids?: number[];
   observacao?: string | null;
+  briefing?: string | null;
   capa_midia_id?: number | null;
   thumb_offset_ms?: number | null;
   formato?: 'feed' | 'story' | null;     // 1 mídia: feed (post/reels) ou stories
@@ -143,10 +146,12 @@ export class Servico {
     if (dados.legenda !== undefined) campos.legenda = dados.legenda;
     if (dados.agendado_para !== undefined) campos.agendado_para = dados.agendado_para;
     if (dados.observacao !== undefined) campos.observacao = dados.observacao;
+    if (dados.briefing !== undefined) campos.briefing = dados.briefing;
     if (dados.capa_midia_id !== undefined) campos.capa_midia_id = dados.capa_midia_id;
     if (dados.thumb_offset_ms !== undefined) campos.thumb_offset_ms = dados.thumb_offset_ms;
-    // Alteração feita por IA em post aprovado volta para aprovação.
-    if (origem !== 'painel' && (p.status === 'aprovado' || p.status === 'erro')) campos.status = 'aguardando_aprovacao';
+    // Alteração feita por IA em post aprovado volta para aprovação; correção de um ajuste pedido também.
+    if (origem !== 'painel' && (p.status === 'aprovado' || p.status === 'erro' || p.status === 'ajuste')) campos.status = 'aguardando_aprovacao';
+    if (p.status === 'aguardando_arte' && dados.midia_ids?.length && origem !== 'painel') campos.status = 'aguardando_aprovacao';
     if (p.status === 'erro' && origem === 'painel') { campos.status = 'rascunho'; campos.erro = null; campos.tentativas = 0; }
     this.banco.transacao(() => {
       this.banco.atualizarPost(id, campos);
@@ -159,7 +164,7 @@ export class Servico {
   // Só o painel aprova.
   aprovar(id: number): PostCompleto {
     const p = this.obter(id);
-    if (!['rascunho', 'aguardando_aprovacao', 'erro'].includes(p.status)) throw new ErroRegra(`Post com status "${p.status}" não pode ser aprovado.`);
+    if (!['rascunho', 'aguardando_aprovacao', 'erro', 'ajuste'].includes(p.status)) throw new ErroRegra(p.status === 'aguardando_arte' ? 'Este post ainda está esperando a arte.' : `Post com status "${p.status}" não pode ser aprovado.`);
     if (!p.agendado_para) throw new ErroRegra('Defina a data e hora antes de aprovar.');
     try { validar(p, p.midias); } catch (e) {
       if (e instanceof ErroValidacao) throw new ErroRegra(e.message);
@@ -171,11 +176,62 @@ export class Servico {
     return this.obter(id);
   }
 
+  // Pedido de ajuste do Vitor: o motivo fica guardado à parte (o agente lê e corrige).
   devolver(id: number, motivo: string): PostCompleto {
     const p = this.obter(id);
     if (!['aguardando_aprovacao', 'aprovado'].includes(p.status)) throw new ErroRegra('Só posts aguardando ou aprovados podem voltar para ajuste.');
-    this.banco.atualizarPost(id, { status: 'rascunho', observacao: motivo || p.observacao });
-    this.banco.log('painel', 'devolver', id, { motivo });
+    const texto = motivo.trim();
+    if (!texto) throw new ErroRegra('Escreva o que precisa ajustar, para o agente saber o que corrigir.');
+    this.banco.atualizarPost(id, { status: 'ajuste', motivo_ajuste: texto.slice(0, 1000), ajustes: (p.ajustes ?? 0) + 1 });
+    this.banco.log('painel', 'devolver', id, { motivo: texto });
+    return this.obter(id);
+  }
+
+  // Pauta sem arte: o redator cria com legenda e briefing; quem faz a arte anexa depois.
+  criarPauta(dados: { legenda?: string; briefing: string; agendado_para?: string | null; tipo?: string | null; observacao?: string | null }, origem: Origem): PostCompleto {
+    if (!String(dados.briefing ?? '').trim()) throw new ErroRegra('A pauta precisa de briefing da arte (texto de cada slide e o que mostrar).');
+    this.conferirData(dados.agendado_para);
+    const tipo = (dados.tipo && dados.tipo !== 'auto' ? dados.tipo : 'carrossel') as TipoPost;
+    if (!TIPOS.includes(tipo)) throw new ErroRegra('Tipo deve ser imagem, carrossel, reels ou story.');
+    const id = this.banco.criarPost({ tipo, legenda: tipo === 'story' ? '' : dados.legenda ?? '', agendado_para: dados.agendado_para ?? null, status: 'aguardando_arte', criado_por: origem, observacao: dados.observacao ?? null });
+    this.banco.atualizarPost(id, { briefing: String(dados.briefing).trim().slice(0, 8000) });
+    this.banco.log(origem, 'criar_pauta', id);
+    return this.obter(id);
+  }
+
+  // Arte pronta: anexa as mídias e manda para aprovação. Confere se o post vai passar na aprovação.
+  anexarArte(id: number, dados: { midia_ids: number[]; capa_midia_id?: number | null; thumb_offset_ms?: number | null }, origem: Origem): PostCompleto {
+    const p = this.obter(id);
+    if (!['aguardando_arte', 'ajuste'].includes(p.status)) throw new ErroRegra(`Post #${id} não está esperando arte (status "${p.status}").`);
+    if (!dados.midia_ids?.length) throw new ErroRegra('Envie as mídias da arte.');
+    const midias = this.conferirMidias(dados.midia_ids, id);
+    if (dados.capa_midia_id) this.conferirCapa(dados.capa_midia_id);
+    const tipo = this.resolverTipo(null, midias, p.tipo === 'story' ? 'story' : 'feed');
+    try {
+      validar({ ...p, tipo, legenda: tipo === 'story' ? '' : p.legenda } as Post, midias);
+    } catch (e) {
+      if (e instanceof ErroValidacao) throw new ErroRegra(e.message);
+      throw e;
+    }
+    this.banco.transacao(() => {
+      this.banco.definirMidiasDoPost(id, dados.midia_ids);
+      this.banco.atualizarPost(id, {
+        tipo, status: 'aguardando_aprovacao',
+        capa_midia_id: tipo === 'reels' ? dados.capa_midia_id ?? null : null,
+        thumb_offset_ms: tipo === 'reels' ? dados.thumb_offset_ms ?? null : null,
+      });
+    });
+    this.banco.log(origem, 'anexar_arte', id, { midias: dados.midia_ids.length });
+    return this.obter(id);
+  }
+
+  // Ajuste que pede arte nova: volta para "esperando arte" com o briefing atualizado.
+  pedirNovaArte(id: number, dados: { briefing: string; legenda?: string }, origem: Origem): PostCompleto {
+    const p = this.obter(id);
+    if (p.status !== 'ajuste') throw new ErroRegra('Só posts com ajuste pedido voltam para a arte.');
+    if (!String(dados.briefing ?? '').trim()) throw new ErroRegra('Explique no briefing o que mudar na arte.');
+    this.banco.atualizarPost(id, { status: 'aguardando_arte', briefing: String(dados.briefing).trim().slice(0, 8000), ...(dados.legenda !== undefined ? { legenda: dados.legenda } : {}) });
+    this.banco.log(origem, 'pedir_nova_arte', id);
     return this.obter(id);
   }
 
@@ -190,7 +246,7 @@ export class Servico {
   // Horários em uso (definidos pelas métricas ou o padrão do .env) dos próximos N dias que ainda não têm post ativo.
   horariosLivres(dias = 7): string[] {
     const ocupados = new Set(
-      this.banco.listarPosts({ status: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando'] })
+      this.banco.listarPosts({ status: ATIVOS })
         .map((p) => p.agendado_para ? this.chaveDia(p.agendado_para) : '').filter(Boolean),
     );
     const livres: string[] = [];

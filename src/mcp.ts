@@ -5,6 +5,7 @@ import type { Avisos } from './whatsapp.ts';
 import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
+import type { ImagensGemini } from './gemini.ts';
 import { analisarHorarios, definirHorarios, formatarHorario, horariosAtivos } from './horarios.ts';
 import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
@@ -27,9 +28,11 @@ export class ServidorMcp {
   fuso: string;
   drive: Drive | null;
   avisos: Avisos | null;
+  imagens: ImagensGemini | null;
   ferramentas: Ferramenta[];
 
-  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null) {
+  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null, imagens: ImagensGemini | null = null) {
+    this.imagens = imagens;
     this.avisos = avisos;
     this.servico = servico;
     this.midias = midias;
@@ -58,6 +61,7 @@ export class ServidorMcp {
       id: p.id, tipo: p.tipo, status: p.status, criado_por: p.criado_por,
       agendado_para: p.agendado_para, agendado_local: formatarDataLocal(p.agendado_para, this.fuso),
       legenda: p.legenda, observacao: p.observacao, erro: p.erro, permalink: p.permalink,
+      briefing: p.briefing ?? null, motivo_ajuste: p.motivo_ajuste ?? null, ajustes: p.ajustes ?? 0,
       midias: (p.midias ?? []).map((m: any) => ({ id: m.id, tipo: m.tipo, url: m.url, largura: m.largura, altura: m.altura })),
       capa: p.capa ? { id: p.capa.id, url: p.capa.url } : null,
       capa_quadro_ms: p.thumb_offset_ms,
@@ -73,16 +77,16 @@ export class ServidorMcp {
     return [
       {
         name: 'listar_posts',
-        description: 'Lista os posts da fila do Instagram @deliveryzim, com status, data, legenda e links das mídias.',
+        description: 'Lista os posts da fila do Instagram @deliveryzim, com status, data, legenda, briefing, motivo do ajuste e links das mídias. Status: aguardando_arte (pauta sem arte), ajuste (o Vitor pediu correção; veja motivo_ajuste), aguardando_aprovacao, aprovado, publicado.',
         inputSchema: {
           type: 'object',
           properties: {
-            status: { type: 'array', items: { type: 'string', enum: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro', 'cancelado'] }, description: 'Filtra por status. Padrão: todos menos cancelado.' },
+            status: { type: 'array', items: { type: 'string', enum: ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro', 'cancelado'] }, description: 'Filtra por status. Padrão: todos menos cancelado.' },
             dias: { type: 'integer', description: 'Janela a partir de hoje (padrão 30). Use negativo para olhar para trás.' },
           },
         },
         executar: async (a) => {
-          const status = a.status?.length ? a.status : ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'];
+          const status = a.status?.length ? a.status : ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'];
           const dias = Number.isFinite(a.dias) ? a.dias : 30;
           const agora = Date.now();
           const [de, ate] = dias >= 0
@@ -146,7 +150,7 @@ export class ServidorMcp {
       },
       {
         name: 'editar_post',
-        description: 'Altera um post ainda não publicado. Se ele já estava aprovado, volta para aprovação.',
+        description: 'Altera um post ainda não publicado. Se ele estava aprovado ou com ajuste pedido, volta para aprovação (use assim para corrigir legenda ou horário de um ajuste).',
         inputSchema: {
           type: 'object',
           properties: {
@@ -158,6 +162,7 @@ export class ServidorMcp {
             agendado_para: dataSchema,
             midia_ids: { type: 'array', items: { type: 'integer' } },
             observacao: { type: 'string' },
+            briefing: { type: 'string' },
             capa_midia_id: { type: ['integer', 'null'] },
             capa_quadro_ms: { type: ['integer', 'null'] },
           },
@@ -165,10 +170,75 @@ export class ServidorMcp {
         },
         executar: async (a, origem) => {
           const dados: Record<string, unknown> = {};
-          for (const k of ['tipo', 'formato', 'compartilhar_story', 'legenda', 'midia_ids', 'observacao', 'capa_midia_id']) if (a[k] !== undefined) dados[k] = a[k];
+          for (const k of ['tipo', 'formato', 'compartilhar_story', 'legenda', 'midia_ids', 'observacao', 'briefing', 'capa_midia_id']) if (a[k] !== undefined) dados[k] = a[k];
           if (a.capa_quadro_ms !== undefined) dados.thumb_offset_ms = a.capa_quadro_ms;
           if (a.agendado_para !== undefined) dados.agendado_para = this.data(a.agendado_para);
           return this.resumo(this.servico.editar(a.id, dados, origem));
+        },
+      },
+      {
+        name: 'criar_pauta',
+        description: 'Cria um post SEM arte, com legenda e briefing, no status "aguardando_arte". Quem produz a arte usa anexar_arte depois. Use horarios_livres para a data.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            tipo: { type: 'string', enum: ['carrossel', 'imagem', 'reels', 'story'], description: 'Formato planejado (padrão carrossel).' },
+            legenda: { type: 'string', description: 'Legenda final com hashtags (stories não têm).' },
+            briefing: { type: 'string', description: 'Briefing da arte: texto de cada slide (título, subtítulo, etiqueta), fundo de cada slide, telas reais do sistema a mostrar, chamada final. Em reels: roteiro cena a cena.' },
+            agendado_para: dataSchema,
+            observacao: { type: 'string', description: 'Tema e motivo (para o Vitor ver no painel).' },
+          },
+          required: ['briefing', 'agendado_para'],
+        },
+        executar: async (a, origem) => this.resumo(this.servico.criarPauta({
+          tipo: a.tipo ?? 'carrossel', legenda: a.legenda ?? '', briefing: String(a.briefing ?? ''),
+          agendado_para: this.data(a.agendado_para), observacao: a.observacao ?? null,
+        }, origem)),
+      },
+      {
+        name: 'anexar_arte',
+        description: 'Anexa a arte pronta (mídias de enviar_midia, na ordem) a um post "aguardando_arte" ou "ajuste" e manda para a aprovação do Vitor. Recusa se a arte não passar nas regras do Instagram (proporção, quantidade).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: idSchema,
+            midia_ids: { type: 'array', items: { type: 'integer' } },
+            capa_midia_id: { type: 'integer', description: 'Reels: imagem de capa.' },
+            capa_quadro_ms: { type: 'integer', description: 'Reels sem imagem de capa: momento do vídeo usado como capa.' },
+          },
+          required: ['id', 'midia_ids'],
+        },
+        executar: async (a, origem) => this.resumo(this.servico.anexarArte(a.id, {
+          midia_ids: a.midia_ids ?? [], capa_midia_id: a.capa_midia_id ?? null, thumb_offset_ms: a.capa_quadro_ms ?? null,
+        }, origem)),
+      },
+      {
+        name: 'pedir_nova_arte',
+        description: 'Para um post com ajuste pedido em que o problema é a ARTE: volta para "aguardando_arte" com o briefing reescrito explicando o que mudar (pode trocar a legenda junto). Se o ajuste for só de legenda ou horário, use editar_post.',
+        inputSchema: {
+          type: 'object',
+          properties: { id: idSchema, briefing: { type: 'string' }, legenda: { type: 'string' } },
+          required: ['id', 'briefing'],
+        },
+        executar: async (a, origem) => this.resumo(this.servico.pedirNovaArte(a.id, { briefing: String(a.briefing ?? ''), ...(a.legenda !== undefined ? { legenda: String(a.legenda) } : {}) }, origem)),
+      },
+      {
+        name: 'gerar_imagem',
+        description: 'Gera uma imagem de apoio com o Gemini (foto ou ilustração SEM texto e SEM logo: comida, restaurante, pessoas, objetos, fundos) e guarda no Drive. Devolve id e url para usar dentro de uma arte. Nunca use como post pronto: a marca é sempre montada nos modelos de arte com a logo oficial.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            descricao: { type: 'string', description: 'O que a imagem mostra, estilo, luz e enquadramento (em português ou inglês).' },
+            proporcao: { type: 'string', enum: ['1:1', '4:5', '3:4', '9:16', '16:9', '4:3', '3:2', '2:3'], description: 'Padrão 4:5.' },
+          },
+          required: ['descricao'],
+        },
+        executar: async (a) => {
+          if (!this.imagens?.configurado) throw new ErroRegra('Gemini não configurado no painel (GEMINI_API_KEY no .env).');
+          let r;
+          try { r = await this.imagens.gerar(String(a.descricao ?? ''), a.proporcao ?? '4:5'); } catch (e) { throw new ErroRegra((e as Error).message); }
+          const m = await this.midias.salvar(r.dados, { nomeOriginal: `gemini ${String(a.descricao).slice(0, 40)}` });
+          return { id: m.id, url: this.midias.urlPublica(m.arquivo), largura: m.largura, altura: m.altura, aviso: 'Imagem de apoio: use dentro de uma arte, não como post sozinha.' };
         },
       },
       {
@@ -294,6 +364,9 @@ export class ServidorMcp {
             token_conferido_em: this.banco.getConfig('token_conferido_em'),
             token_erro: this.banco.getConfig('token_erro'),
             whatsapp_configurado: Boolean(this.avisos?.configurado),
+            gemini_configurado: Boolean(this.imagens?.configurado),
+            esperando_arte: this.banco.listarPosts({ status: ['aguardando_arte'] }).length,
+            com_ajuste_pedido: this.banco.listarPosts({ status: ['ajuste'] }).length,
             posts: contagem,
           };
         },
@@ -326,8 +399,8 @@ export class ServidorMcp {
         return ok({
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'escotilhaprodutora-social', version: '0.3.0' },
-          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
+          serverInfo: { name: 'escotilhaprodutora-social', version: '0.4.0' },
+          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo com arte pronta: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. Fluxo dos agentes: criar_pauta (legenda + briefing, sem arte) -> quem faz a arte usa anexar_arte -> o Vitor aprova ou pede ajuste (status ajuste com motivo_ajuste) -> corrigir com editar_post (texto) ou pedir_nova_arte (arte). O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
         });
       }
       case 'ping':

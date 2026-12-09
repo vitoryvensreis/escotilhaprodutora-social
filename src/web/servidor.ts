@@ -198,7 +198,7 @@ export function criarServidor(d: Deps): Server {
     const de = deInputLocal(`${inicio}T00:00`, config.fuso) as string;
     const ate = deInputLocal(`${fim}T00:00`, config.fuso) as string;
     const porDia = new Map<string, PostCompleto[]>();
-    for (const p of comp({ status: ['rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'], de, ate, limite: 500 })) {
+    for (const p of comp({ status: ['aguardando_arte', 'ajuste', 'rascunho', 'aguardando_aprovacao', 'aprovado', 'publicando', 'publicado', 'erro'], de, ate, limite: 500 })) {
       if (!p.agendado_para) continue;
       const chave = servico.chaveDia(p.agendado_para);
       porDia.set(chave, [...(porDia.get(chave) ?? []), p]);
@@ -462,6 +462,7 @@ export function criarServidor(d: Deps): Server {
 
     if (caminho === '/fila' && metodo === 'GET') {
       html(res, 200, paginaFila({
+        comAgentes: comp({ status: ['aguardando_arte', 'ajuste'] }),
         aguardando: comp({ status: ['aguardando_aprovacao', 'rascunho'] }),
         proximos: comp({ status: ['aprovado', 'publicando'] }),
         erros: comp({ status: ['erro'] }),

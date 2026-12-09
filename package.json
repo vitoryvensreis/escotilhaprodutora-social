@@ -1,6 +1,6 @@
 {
   "name": "escotilhaprodutora-social",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "description": "Fila, aprovação, publicação e métricas do Instagram da Escotilha Produtora, com servidor MCP embutido.",
   "type": "module",

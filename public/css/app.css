@@ -24,6 +24,8 @@
   --raio: 18px;
   --raio-p: 12px;
 
+  --st-aguardando_arte: #0e7490;
+  --st-ajuste: #c2410c;
   --st-rascunho: #7d7370;
   --st-aguardando_aprovacao: #b7791f;
   --st-aprovado: #2563eb;
@@ -136,6 +138,8 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
 /* ---------- selos de status (sempre com texto) ---------- */
 .selo { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px; font-size: .78rem; font-weight: 700; background: #f1e8d8; color: var(--texto); white-space: nowrap; }
 .selo::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--cor, var(--st-rascunho)); flex: none; }
+.selo--aguardando_arte { --cor: var(--st-aguardando_arte); background: #dff1f5; }
+.selo--ajuste { --cor: var(--st-ajuste); background: #fde6d8; }
 .selo--rascunho { --cor: var(--st-rascunho); }
 .selo--aguardando_aprovacao { --cor: var(--st-aguardando_aprovacao); background: #fbecc9; }
 .selo--aprovado { --cor: var(--st-aprovado); background: #e3ebfc; }
@@ -146,6 +150,7 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
 .legenda-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 12px; font-size: .82rem; color: var(--discreto); }
 .legenda-status span { display: inline-flex; align-items: center; gap: 6px; }
 .ponto { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+.ponto--aguardando_arte { background: var(--st-aguardando_arte); } .ponto--ajuste { background: var(--st-ajuste); }
 .ponto--rascunho { background: var(--st-rascunho); } .ponto--aguardando_aprovacao { background: var(--st-aguardando_aprovacao); }
 .ponto--aprovado { background: var(--st-aprovado); } .ponto--publicado { background: var(--st-publicado); } .ponto--erro { background: var(--st-erro); }
 
@@ -180,6 +185,7 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
 .chip__hora { font-weight: 800; font-size: .8rem; display: flex; align-items: center; gap: 4px; }
 .chip__status { font-size: .7rem; color: var(--discreto); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip--story .chip__mini { border-radius: 50%; width: 30px; height: 30px; outline: 2px solid var(--laranja); outline-offset: 1px; }
+.chip--aguardando_arte { --cor: var(--st-aguardando_arte); } .chip--ajuste { --cor: var(--st-ajuste); }
 .chip--rascunho { --cor: var(--st-rascunho); } .chip--aguardando_aprovacao { --cor: var(--st-aguardando_aprovacao); }
 .chip--aprovado { --cor: var(--st-aprovado); } .chip--publicando { --cor: var(--st-publicando); }
 .chip--publicado { --cor: var(--st-publicado); } .chip--erro { --cor: var(--st-erro); }
@@ -201,6 +207,7 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
 .cartao-semana--story .cartao-semana__mini { aspect-ratio: 9 / 16; }
 .cartao-semana__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
 .cartao-semana__legenda { font-size: .8rem; color: var(--discreto); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cartao-semana--aguardando_arte { --cor: var(--st-aguardando_arte); } .cartao-semana--ajuste { --cor: var(--st-ajuste); }
 .cartao-semana--rascunho { --cor: var(--st-rascunho); } .cartao-semana--aguardando_aprovacao { --cor: var(--st-aguardando_aprovacao); }
 .cartao-semana--aprovado { --cor: var(--st-aprovado); } .cartao-semana--publicando { --cor: var(--st-publicando); }
 .cartao-semana--publicado { --cor: var(--st-publicado); } .cartao-semana--erro { --cor: var(--st-erro); }
@@ -495,3 +502,10 @@ td.col-legenda { white-space: normal; min-width: 220px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .ig .ic--grande { width: 40px; height: 40px; }
 .sem-miniatura { background: var(--linha) repeating-linear-gradient(135deg, transparent 0 8px, rgba(27,18,16,.06) 8px 10px); }
+
+/* Fluxo dos agentes */
+.post__ajuste { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0 0; font-size: .86rem; color: var(--texto); }
+.alerta--ajuste { background: #fff0e6; border: 2px solid var(--laranja); color: var(--texto); }
+.briefing { background: var(--superficie); border: 2px dashed var(--linha-forte); border-radius: var(--raio-p); padding: 10px 14px; margin: 0 0 16px; }
+.briefing summary { cursor: pointer; font-weight: 800; }
+.briefing__texto { white-space: pre-wrap; margin-top: 10px; font-size: .9rem; line-height: 1.5; }

@@ -138,6 +138,10 @@ Servidor MCP HTTP com cabeçalho:
 | `horarios_livres` | Horários de postagem dos próximos dias sem post |
 | `analisar_horarios` | Horários em uso, de onde vieram e a proposta calculada pelas métricas |
 | `definir_horarios` | Define os horários de postagem (exige motivo; não mexe em posts agendados) |
+| `criar_pauta` | Post sem arte, com legenda e briefing (status "Esperando arte") |
+| `anexar_arte` | Anexa a arte a uma pauta e manda para aprovação (confere as regras do Instagram) |
+| `pedir_nova_arte` | Post com ajuste pedido em que o problema é a arte: volta para "Esperando arte" com briefing novo |
+| `gerar_imagem` | Imagem de apoio do Gemini (sem texto, sem logo), guardada no Drive |
 | `metricas_posts` | Última leitura das métricas de cada post |
 | `metricas_conta` | Números da conta por dia |
 | `resumo_metricas` | Resumo do período para análise: totais, série, formatos, ranking, horários e público |
@@ -182,7 +186,16 @@ Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o se
 
 ## Hermes (agente na mesma VPS)
 
-As skills ficam em `hermes/skills/` (marca, pauta semanal e relatório semanal). Para instalar ou atualizar no usuário `hermes`:
+### Fluxo dos agentes
+1. **Pauta** (Hermes, sexta 19h, skill `deliveryzim-pauta`): pesquisa, escolhe temas pelas métricas e cria cada post com `criar_pauta` (legenda + briefing). Status "Esperando arte".
+2. **Arte** (Claude, tarefa agendada 2x por dia): monta as artes com os modelos da marca, a logo oficial e as telas reais; usa `gerar_imagem` só para imagens de apoio; `anexar_arte` manda para aprovação.
+3. **Revisão** (Hermes, toda noite, skill `deliveryzim-revisor`): confere promessas, legenda e regras, corrige texto e deixa "Revisado: ..." na observação.
+4. **Aprovação** (Vitor, no painel): aprova ou pede ajuste com o motivo (obrigatório). O post fica "Ajuste pedido".
+5. **Ajustes** (Hermes, de 2 em 2 horas, skill `deliveryzim-ajustes`): texto ou horário com `editar_post` (volta para aprovação); arte com `pedir_nova_arte` (o Claude refaz na próxima rodada). Avisa no WhatsApp.
+
+Nenhum agente aprova ou publica.
+
+As skills ficam em `hermes/skills/` (marca, pauta, ajustes, revisor e relatório). Para instalar ou atualizar no usuário `hermes`:
 
 ```bash
 cp -r /opt/escotilhaprodutora-social/hermes/skills/* /home/hermes/.hermes/skills/

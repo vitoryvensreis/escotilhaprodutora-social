@@ -11,6 +11,7 @@ import { criarServidor } from './web/servidor.ts';
 import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, guardarEnviado, liberarLocais } from './drive.ts';
 import { Avisos } from './whatsapp.ts';
 import { recalcularSemanal } from './horarios.ts';
+import { ImagensGemini } from './gemini.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
@@ -23,7 +24,8 @@ const rotinas = new Rotinas(banco, graph, config.igUserId, config.dataDir, confi
 rotinas.avisar = avisar;
 const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
 const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: config.googleClientSecret, baseUrl: config.baseUrl, segredo: config.segredoSessao });
-const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos);
+const imagens = new ImagensGemini(banco, { apiKey: config.geminiApiKey, modelo: config.geminiModeloImagem, limiteDia: config.geminiLimiteDia });
+const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos, imagens);
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive });
 
 // Arquivos novos vão direto para o Drive (nada é gravado na VPS). Se o Drive falhar na hora, o arquivo
