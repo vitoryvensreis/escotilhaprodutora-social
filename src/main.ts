@@ -12,6 +12,8 @@ import { Drive, arquivarPublicados, enviarPendentesAoDrive, filaDrive, guardarEn
 import { Avisos } from './whatsapp.ts';
 import { recalcularSemanal } from './horarios.ts';
 import { ImagensGemini } from './gemini.ts';
+import { aprovarAutomatico, conferirAgenda, textoAviso } from './autonomo.ts';
+import { partesNoFuso } from './util.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
@@ -58,12 +60,27 @@ await rotinas.conferirToken().then((r) => console.log(r.mensagem)).catch(registr
 
 const tPublicador = setInterval(() => publicador.rodar().catch(registrar('publicador')), config.publicadorIntervaloMs);
 const tRotinas = setInterval(() => rotinas.tick().catch(registrar('rotinas')), 10 * 60_000);
+
+// Modo autônomo (ligado só pelo painel): aprova os posts revisados dos agentes antes do horário e avisa no WhatsApp.
+const autonomo = () => {
+  try {
+    const texto = textoAviso(aprovarAutomatico(banco, servico), config.fuso, config.baseUrl);
+    if (texto) avisar(texto);
+    if (Number(partesNoFuso(new Date(), config.fuso).hora) >= 9) {
+      const agenda = conferirAgenda(banco, servico, config.fuso, config.baseUrl);
+      if (agenda) avisar(agenda);
+    }
+  } catch (e) { registrar('autonomo')(e); }
+};
+const tAutonomo = setInterval(autonomo, 10 * 60_000);
+autonomo();
 publicador.rodar().catch(registrar('publicador'));
 rotinas.tick().catch(registrar('rotinas'));
 
 function encerrar(): void {
   clearInterval(tPublicador);
   clearInterval(tRotinas);
+  clearInterval(tAutonomo);
   servidor.close(() => {
     banco.db.close();
     process.exit(0);

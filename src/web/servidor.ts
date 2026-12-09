@@ -7,6 +7,7 @@ import type { Config } from '../config.ts';
 import type { Banco, Origem } from '../db.ts';
 import type { Midias } from '../midias.ts';
 import { analisarHorarios, definirHorarios, horariosAtivos, voltarAoPadrao } from '../horarios.ts';
+import { lerConfigAuto, salvarConfigAuto } from '../autonomo.ts';
 import type { Servico, PostCompleto } from '../servico.ts';
 import type { ServidorMcp } from '../mcp.ts';
 import type { Rotinas } from '../rotinas.ts';
@@ -462,6 +463,7 @@ export function criarServidor(d: Deps): Server {
 
     if (caminho === '/fila' && metodo === 'GET') {
       html(res, 200, paginaFila({
+        auto: lerConfigAuto(banco),
         comAgentes: comp({ status: ['aguardando_arte', 'ajuste'] }),
         aguardando: comp({ status: ['aguardando_aprovacao', 'rascunho'] }),
         proximos: comp({ status: ['aprovado', 'publicando'] }),
@@ -563,7 +565,7 @@ export function criarServidor(d: Deps): Server {
 
     for (const [acao, fn, msgOk] of [
       ['aprovar', (i: number) => servico.aprovar(i), 'Post aprovado. Ele será publicado no horário marcado.'],
-      ['devolver', (i: number) => servico.devolver(i, form?.get('motivo') ?? ''), 'Post voltou para rascunho.'],
+      ['devolver', (i: number) => servico.devolver(i, form?.get('motivo') ?? ''), 'Ajuste pedido. O agente vai corrigir e mandar de novo para sua aprovação.'],
       ['cancelar', (i: number) => servico.cancelar(i, 'painel'), 'Post cancelado.'],
     ] as const) {
       id = idDe(new RegExp(`^/posts/(\\d+)/${acao}$`));
@@ -618,7 +620,7 @@ export function criarServidor(d: Deps): Server {
         drive: { configurado: drive.configurado, conectado: drive.conectado, email: banco.getConfig('google_email'), biblioteca: drive.pastaBiblioteca(), redirectUri: drive.redirectUri },
         token: { status: banco.getConfig('token_status'), conferidoEm: banco.getConfig('token_conferido_em'), erro: banco.getConfig('token_erro') },
         baseUrl: config.baseUrl, fuso: config.fuso,
-        horarios: horariosAtivos(banco, config.horariosPadrao), analise: analisarHorarios(banco, config.fuso, config.horariosPadrao),
+        horarios: horariosAtivos(banco, config.horariosPadrao), analise: analisarHorarios(banco, config.fuso, config.horariosPadrao), auto: lerConfigAuto(banco),
       }));
       return;
     }
@@ -628,6 +630,13 @@ export function criarServidor(d: Deps): Server {
       if (a.base === 'sem_dados') { redirecionar(res, comMensagem('/configuracoes', 'erro', a.motivo)); return; }
       definirHorarios(banco, a.proposta, a.motivo, 'automatico');
       redirecionar(res, comMensagem('/configuracoes', 'aviso', 'Horários atualizados pelas métricas.'));
+      return;
+    }
+
+    if (caminho === '/acoes/auto-aprovacao' && metodo === 'POST') {
+      const ligado = form!.get('ligado') === '1';
+      salvarConfigAuto(banco, { ligado, horas: Number(form!.get('horas') || 12) });
+      redirecionar(res, comMensagem('/configuracoes', 'aviso', ligado ? 'Modo automático ligado.' : 'Modo automático desligado: tudo volta a esperar sua aprovação.'));
       return;
     }
 

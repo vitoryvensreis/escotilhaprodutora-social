@@ -28,6 +28,15 @@ export type DadosPost = {
   compartilhar_story?: boolean | number;  // 0 não; 1 story automático com a mídia; 2 lembrete para compartilhar o post
 };
 
+// Tira a marca de revisão ("Revisado: ...") quando a arte ou a legenda mudam: o post precisa ser revisado de novo.
+export function semRevisao(obs: string | null): string | null {
+  if (!obs) return obs;
+  const i = obs.indexOf('Revisado:');
+  if (i < 0) return obs;
+  const resto = obs.slice(0, i).replace(/[\s.;|-]+$/, '');
+  return resto || null;
+}
+
 // true (MCP) = story automático (1); 2 = lembrete no WhatsApp para compartilhar o próprio post.
 function modoStory(v: boolean | number | undefined | null): number {
   if (v === 2) return 2;
@@ -147,6 +156,7 @@ export class Servico {
     if (dados.agendado_para !== undefined) campos.agendado_para = dados.agendado_para;
     if (dados.observacao !== undefined) campos.observacao = dados.observacao;
     if (dados.briefing !== undefined) campos.briefing = dados.briefing;
+    if (origem !== 'painel' && dados.observacao === undefined && (dados.legenda !== undefined || dados.midia_ids)) campos.observacao = semRevisao(p.observacao);
     if (dados.capa_midia_id !== undefined) campos.capa_midia_id = dados.capa_midia_id;
     if (dados.thumb_offset_ms !== undefined) campos.thumb_offset_ms = dados.thumb_offset_ms;
     // Alteração feita por IA em post aprovado volta para aprovação; correção de um ajuste pedido também.
@@ -162,7 +172,7 @@ export class Servico {
   }
 
   // Só o painel aprova.
-  aprovar(id: number): PostCompleto {
+  aprovar(id: number, quem: 'painel' | 'automatico' = 'painel'): PostCompleto {
     const p = this.obter(id);
     if (!['rascunho', 'aguardando_aprovacao', 'erro', 'ajuste'].includes(p.status)) throw new ErroRegra(p.status === 'aguardando_arte' ? 'Este post ainda está esperando a arte.' : `Post com status "${p.status}" não pode ser aprovado.`);
     if (!p.agendado_para) throw new ErroRegra('Defina a data e hora antes de aprovar.');
@@ -172,7 +182,7 @@ export class Servico {
     }
     if (new Date(p.agendado_para).getTime() < Date.now() - 60_000) throw new ErroRegra('A data e hora do post já passou. Escolha outro horário.');
     this.banco.atualizarPost(id, { status: 'aprovado', erro: null, tentativas: 0 });
-    this.banco.log('painel', 'aprovar', id);
+    this.banco.log(quem === 'automatico' ? 'sistema' : 'painel', quem === 'automatico' ? 'aprovar_automatico' : 'aprovar', id);
     return this.obter(id);
   }
 
@@ -216,7 +226,7 @@ export class Servico {
     this.banco.transacao(() => {
       this.banco.definirMidiasDoPost(id, dados.midia_ids);
       this.banco.atualizarPost(id, {
-        tipo, status: 'aguardando_aprovacao',
+        tipo, status: 'aguardando_aprovacao', observacao: semRevisao(p.observacao),
         capa_midia_id: tipo === 'reels' ? dados.capa_midia_id ?? null : null,
         thumb_offset_ms: tipo === 'reels' ? dados.thumb_offset_ms ?? null : null,
       });

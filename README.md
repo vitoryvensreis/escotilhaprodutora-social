@@ -195,6 +195,9 @@ Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o se
 
 Nenhum agente aprova ou publica.
 
+### Modo automático (opcional, ligado só no painel)
+Em Configurações > Modo automático, o Vitor pode ligar a aprovação automática: os posts dos agentes com "Revisado: ok" (ou "Revisado: corrigi ...") são aprovados sozinhos X horas antes do horário (2, 6, 12 ou 24). Posts com "Revisado: atenção", sem revisão ou criados no próprio painel ficam segurados. Cada aprovação automática e cada post segurado gera aviso no WhatsApp, com o link para cancelar. Mudar a legenda ou a arte depois da revisão apaga a marca "Revisado". Com o modo ligado, o painel também avisa uma vez por dia se faltar post nos próximos 3 dias. Nenhuma ferramenta MCP liga o modo nem aprova.
+
 As skills ficam em `hermes/skills/` (marca, pauta, ajustes, revisor e relatório). Para instalar ou atualizar no usuário `hermes`:
 
 ```bash

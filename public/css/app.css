@@ -509,3 +509,6 @@ td.col-legenda { white-space: normal; min-width: 220px; }
 .briefing { background: var(--superficie); border: 2px dashed var(--linha-forte); border-radius: var(--raio-p); padding: 10px 14px; margin: 0 0 16px; }
 .briefing summary { cursor: pointer; font-weight: 800; }
 .briefing__texto { white-space: pre-wrap; margin-top: 10px; font-size: .9rem; line-height: 1.5; }
+.alerta--auto { background: #eef9e0; border: 2px solid var(--carvao); color: var(--texto); }
+.form-auto { display: grid; gap: 12px; justify-items: start; }
+.form-auto select { width: auto; }

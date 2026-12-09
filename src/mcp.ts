@@ -367,6 +367,7 @@ export class ServidorMcp {
             gemini_configurado: Boolean(this.imagens?.configurado),
             esperando_arte: this.banco.listarPosts({ status: ['aguardando_arte'] }).length,
             com_ajuste_pedido: this.banco.listarPosts({ status: ['ajuste'] }).length,
+            modo_automatico: this.banco.getConfig('auto_aprovar') === '1',
             posts: contagem,
           };
         },

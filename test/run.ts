@@ -441,8 +441,7 @@ await caso('drive: conectar, listar, importar e arquivar publicados', async () =
   assert.equal(ld.corpo.result.structuredContent.pasta.nome, 'Post-Deliveryzim');
   // post publicado há 2 dias com uma mídia que ficou na VPS (Drive fora do ar no envio) e outra do Drive
   google.falhar = true;
-  const local = await midias.salvar(await png(1080, 1350));
-  google.falhar = false;
+  const local = await midias.salvar(await png(1080, 1350)).finally(() => { google.falhar = false; });
   assert.ok(existsSync(midias.caminho(local.arquivo)), 'sem Drive, o arquivo espera na VPS');
   const id = banco.criarPost({ tipo: 'carrossel', legenda: 'antigo', agendado_para: null, status: 'publicado', criado_por: 'painel' });
   banco.definirMidiasDoPost(id, [local.id, midiaDrive.id]);
@@ -470,8 +469,7 @@ await caso('drive: upload do painel vai direto para o Drive, sem arquivo na VPS'
   assert.ok(!readdirSync(join(dir, 'midia')).some((f) => f === m.arquivo), 'nada gravado na VPS');
   // Drive fora do ar: fica na VPS e sobe depois
   google.falhar = true;
-  const espera = await midias.salvar(await png(1080, 1350));
-  google.falhar = false;
+  const espera = await midias.salvar(await png(1080, 1350)).finally(() => { google.falhar = false; });
   assert.ok(existsSync(midias.caminho(espera.arquivo)));
   assert.ok(await enviarPendentesAoDrive(drive, midias, banco, config.fuso) >= 1);
   assert.ok(liberarLocais(drive, midias, banco) >= 1);
@@ -731,6 +729,56 @@ await caso('gemini: gera imagem de apoio, guarda como mídia e respeita o limite
   const r3 = await sem.processar({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gerar_imagem', arguments: { descricao: 'pizza de calabresa no forno' } } }, 'claude');
   assert.equal((r3 as any).result.isError, true);
   gem.close();
+});
+
+await caso('modo automático: aprova só o que foi revisado, segura o resto e avisa', async () => {
+  const { aprovarAutomatico, textoAviso, conferirAgenda, situacaoRevisao } = await import('../src/autonomo.ts');
+  // desligado: nada acontece
+  const em = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+  const mk = async (obs: string | null, horas: number, origem: 'hermes' | 'painel' = 'hermes') => {
+    const m = await midias.salvar(await png(1080, 1350));
+    const p = servico.criar({ legenda: 'Auto #deliveryzim', midia_ids: [m.id], agendado_para: em(horas), observacao: obs } as any, origem);
+    if (origem === 'painel') banco.atualizarPost(p.id, { status: 'aguardando_aprovacao' });
+    return p.id;
+  };
+  const ok = await mk('Tema x. Revisado: ok', 3);
+  const atencao = await mk('Revisado: atenção, logo cortada', 4);
+  const semRev = await mk(null, 5);
+  const longe = await mk('Revisado: ok', 40);
+  const meu = await mk('Revisado: ok', 3, 'painel');
+  assert.equal(aprovarAutomatico(banco, servico).aprovados.length, 0, 'desligado não aprova');
+  // liga pelo painel
+  await fetch(`${base}/acoes/auto-aprovacao`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf, ligado: '1', horas: '12' }), redirect: 'manual' });
+  const r = aprovarAutomatico(banco, servico);
+  assert.deepEqual(r.aprovados.map((p) => p.id), [ok]);
+  assert.equal(banco.post(ok)!.status, 'aprovado');
+  assert.equal(banco.post(atencao)!.status, 'aguardando_aprovacao');
+  assert.equal(banco.post(semRev)!.status, 'aguardando_aprovacao');
+  assert.equal(banco.post(longe)!.status, 'aguardando_aprovacao', 'fora da janela de 12h');
+  assert.equal(banco.post(meu)!.status, 'aguardando_aprovacao', 'rascunho do Vitor nunca é aprovado sozinho');
+  assert.ok(r.segurados.some((s) => s.post.id === atencao) && r.segurados.some((s) => s.post.id === semRev));
+  const texto = textoAviso(r, config.fuso, base)!;
+  assert.match(texto, new RegExp(`Aprovado sozinho: #${ok}`));
+  assert.match(texto, new RegExp(`Segurado: #${atencao}`));
+  assert.equal(aprovarAutomatico(banco, servico).segurados.length, 0, 'não repete o aviso dos segurados');
+  // mudar legenda ou arte depois da revisão tira o "Revisado"
+  await rpc({ jsonrpc: '2.0', id: 60, method: 'tools/call', params: { name: 'editar_post', arguments: { id: semRev, observacao: 'Revisado: ok' } } });
+  await rpc({ jsonrpc: '2.0', id: 61, method: 'tools/call', params: { name: 'editar_post', arguments: { id: semRev, legenda: 'Nova legenda' } } });
+  assert.equal(situacaoRevisao(banco.post(semRev)!), 'sem_revisao');
+  // MCP não liga o modo nem aprova; status mostra o modo
+  const st = await rpc({ jsonrpc: '2.0', id: 62, method: 'tools/call', params: { name: 'status_servico', arguments: {} } });
+  assert.equal(st.corpo.result.structuredContent.modo_automatico, true);
+  const ferramentas = await rpc({ jsonrpc: '2.0', id: 63, method: 'tools/list' });
+  assert.ok(!ferramentas.corpo.result.tools.some((t: any) => /aprovar|publicar|auto/.test(t.name)));
+  // agenda vazia avisa uma vez por dia
+  banco.setConfig('ultima_conferencia_agenda', null);
+  const a1 = conferirAgenda(banco, servico, config.fuso, base);
+  assert.equal(conferirAgenda(banco, servico, config.fuso, base), null, 'só uma vez por dia');
+  assert.ok(a1 === null || /sem post/.test(a1));
+  const cfg = await (await fetch(`${base}/configuracoes`, { headers: { cookie } })).text();
+  assert.ok(cfg.includes('Ligado: aprova sozinho 12h antes'));
+  await fetch(`${base}/acoes/auto-aprovacao`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ csrf, horas: '12' }), redirect: 'manual' });
+  assert.equal(banco.getConfig('auto_aprovar'), '0');
 });
 
 await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () => {

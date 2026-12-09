@@ -1,5 +1,6 @@
 // Páginas do painel. HTML renderizado no servidor; CSS e JS em public/.
 import { formatarHorario, type Analise, type Definicao } from '../horarios.ts';
+import { situacaoRevisao, type ConfigAuto } from '../autonomo.ts';
 import type { PostCompleto, MidiaVisivel } from '../servico.ts';
 import type { StatusPost } from '../db.ts';
 import type { Resumo, Kpi, DiaConta, PostMetrica } from '../analise.ts';
@@ -195,6 +196,7 @@ function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
       <p class="post__legenda">${p.tipo === 'story' ? (p.origem_post_id ? `Stories que repete o post #${p.origem_post_id}` : 'Stories (sem legenda)') : `${e(p.legenda.slice(0, 180))}${p.legenda.length > 180 ? '…' : ''}`}</p>
       ${p.erro ? `<p class="post__erro">${icone('alerta', 'ic ic--p')} ${e(p.erro)}</p>` : ''}
       ${p.status === 'ajuste' && p.motivo_ajuste ? `<p class="post__ajuste">${icone('comentario', 'ic ic--p')} <span>Você pediu: ${e(p.motivo_ajuste)}. O agente vai corrigir e mandar de novo.</span></p>` : ''}
+      ${p.status === 'aguardando_aprovacao' && p.criado_por !== 'painel' ? (() => { const r = situacaoRevisao(p); return `<p class="post__ajuste">${icone(r === 'ok' ? 'check' : 'alerta', 'ic ic--p')} <span>${r === 'ok' ? 'Revisado pelo agente revisor' : r === 'atencao' ? 'O revisor pediu sua atenção (veja a observação)' : 'Ainda não revisado'}</span></p>`; })() : ''}
       ${p.status === 'aguardando_arte' ? `<p class="post__ajuste">${icone('relogio', 'ic ic--p')} <span>A legenda está pronta; a arte está sendo produzida.</span></p>` : ''}
       ${p.permalink ? `<a href="${e(p.permalink)}" target="_blank" rel="noopener" class="link-externo">Ver no Instagram ${icone('externo', 'ic ic--p')}</a>` : ''}
     </div>
@@ -205,7 +207,7 @@ function cartaoPost(p: PostCompleto, fuso: string, csrf: string): string {
   </article>`;
 }
 
-export function paginaFila(op: { comAgentes: PostCompleto[]; aguardando: PostCompleto[]; proximos: PostCompleto[]; erros: PostCompleto[]; recentes: PostCompleto[]; fuso: string; csrf: string; tokenStatus: string | null; tokenErro: string | null; aviso?: string | null; erro?: string | null }): string {
+export function paginaFila(op: { auto: ConfigAuto; comAgentes: PostCompleto[]; aguardando: PostCompleto[]; proximos: PostCompleto[]; erros: PostCompleto[]; recentes: PostCompleto[]; fuso: string; csrf: string; tokenStatus: string | null; tokenErro: string | null; aviso?: string | null; erro?: string | null }): string {
   const bloco = (titulo: string, lista: PostCompleto[], vazio: string, extra = '') => `
     <section class="bloco">
       <div class="bloco__topo"><h2>${titulo} <span class="contagem">${lista.length}</span></h2>${extra}</div>
@@ -222,6 +224,7 @@ export function paginaFila(op: { comAgentes: PostCompleto[]; aguardando: PostCom
     pendentes: op.aguardando.filter((p) => p.status === 'aguardando_aprovacao').length,
     conteudo: `
     ${token}
+    ${op.auto.ligado ? `<p class="alerta alerta--auto">${icone('robo')}<span><strong>Modo automático ligado.</strong> Posts dos agentes revisados sem ponto de atenção são aprovados sozinhos ${op.auto.horas}h antes do horário. Você recebe aviso no WhatsApp e pode cancelar até a hora. <a href="/configuracoes#automatico">Mudar</a></span></p>` : ''}
     <header class="topo-pagina"><h1>Fila</h1><div class="topo-pagina__acoes"><a class="botao botao--principal" href="/posts/novo">${icone('mais')}Novo post</a></div></header>
     ${op.erros.length ? bloco('Com erro', op.erros, '') : ''}
     ${bloco('Aguardando sua aprovação', op.aguardando, 'Nada esperando aprovação.', aprovarSemana)}
@@ -594,7 +597,7 @@ export function paginaConfiguracoes(op: {
   drive: { configurado: boolean; conectado: boolean; email: string | null; biblioteca: { id: string; nome: string } | null; redirectUri: string };
   token: { status: string | null; conferidoEm: string | null; erro: string | null };
   baseUrl: string; fuso: string;
-  horarios: { horarios: string[]; definicao: Definicao | null }; analise: Analise;
+  horarios: { horarios: string[]; definicao: Definicao | null }; analise: Analise; auto: ConfigAuto;
 }): string {
   const d = op.drive;
   const blocoDrive = !d.configurado ? `
@@ -632,6 +635,19 @@ export function paginaConfiguracoes(op: {
         <p>Claude: <code>${e(op.baseUrl)}/mcp/SUA_CHAVE?origem=claude</code></p>
         <p>Hermes: <code>${e(op.baseUrl)}/mcp?origem=hermes</code> com o cabeçalho <code>Authorization: Bearer SUA_CHAVE</code></p>
         <p class="discreto">A chave fica no <code>.env</code> do servidor (MCP_TOKEN). Nenhuma ferramenta da IA aprova ou publica.</p>
+      </section>
+      <section class="painel-bloco" id="automatico">
+        <h2>${icone('robo')} Modo automático</h2>
+        <p class="estado ${op.auto.ligado ? 'estado--ok' : ''}">${icone(op.auto.ligado ? 'check' : 'relogio')}<span>${op.auto.ligado ? `Ligado: aprova sozinho ${op.auto.horas}h antes do horário` : 'Desligado: tudo espera a sua aprovação'}</span></p>
+        <p class="discreto">Com o modo ligado, os posts criados pelos agentes que o revisor marcou como ok são aprovados sozinhos antes do horário. O que tiver ponto de atenção, ou não tiver sido revisado, fica segurado e você é avisado. Você recebe no WhatsApp o que vai sair e pode cancelar no painel até a hora. Também avisa quando faltar post nos próximos 3 dias. Seus próprios rascunhos nunca são aprovados sozinhos.</p>
+        <form method="post" action="/acoes/auto-aprovacao" class="form-auto">
+          ${csrfInput(op.csrf)}
+          <label class="repetir-story"><input type="checkbox" name="ligado" value="1" ${op.auto.ligado ? 'checked' : ''}><span>Aprovar sozinho os posts revisados dos agentes</span></label>
+          <label>Quanto tempo antes do horário
+            <select name="horas">${[2, 6, 12, 24].map((h) => `<option value="${h}" ${op.auto.horas === h ? 'selected' : ''}>${h} horas antes</option>`).join('')}</select>
+          </label>
+          <button class="botao botao--principal">${icone('check')}Salvar</button>
+        </form>
       </section>
       <section class="painel-bloco">
         <h2>${icone('relogio')} Horários de postagem</h2>
