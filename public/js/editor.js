@@ -244,6 +244,7 @@
     return `${dia}/${mes} às ${h}`;
   }
 
+  // Carrossel como no app: as fotos ficam lado a lado e deslizam (setas, arrastar com o dedo ou o mouse, teclado).
   function previaFeed() {
     const card = no('div', 'ig ig--feed');
     const topo = no('div', 'ig__topo');
@@ -251,37 +252,94 @@
     const area = no('div', 'ig__midia');
     area.style.aspectRatio = String(Math.min(1.91, Math.max(0.8, proporcao(midias[0]))));
     const fotos = midias.filter(Boolean);
-    if (!fotos.length) area.append(icone('imagem', 'ic ic--grande'));
-    slide = Math.min(slide, Math.max(0, fotos.length - 1));
-    fotos.forEach((m, i) => {
-      const src = fonteImagem(m);
-      const item = src ? Object.assign(no('img', 'ig__foto'), { src, alt: '' }) : no('div', 'ig__foto ig__foto--vazia');
-      if (!src) item.append(icone(m.tipo === 'video' ? 'reels' : 'imagem', 'ic ic--grande'));
-      item.hidden = i !== slide;
-      area.append(item);
-    });
-    if (fotos.length > 1) {
-      area.append(no('span', 'ig__contador', `${slide + 1}/${fotos.length}`));
-      if (slide > 0) area.append(setaPrevia('esquerda', -1));
-      if (slide < fotos.length - 1) area.append(setaPrevia('direita', 1));
-    }
+    const total = fotos.length;
+    slide = Math.min(slide, Math.max(0, total - 1));
     const acoes = no('div', 'ig__acoes');
     acoes.append(icone('coracao'), icone('comentario'), icone('enviar'));
-    if (fotos.length > 1) {
-      const pontos = no('span', 'ig__pontos');
-      fotos.forEach((_, i) => pontos.append(no('i', i === slide ? 'ativo' : '')));
-      acoes.append(pontos);
-    } else acoes.append(no('span', 'ig__espaco'));
-    acoes.append(icone('salvar'));
+    if (!total) {
+      area.append(icone('imagem', 'ic ic--grande'));
+      acoes.append(no('span', 'ig__espaco'), icone('salvar'));
+      card.append(topo, area, acoes, legendaIg('ig__legenda'), no('p', 'ig__data', quandoTexto()));
+      return card;
+    }
+    const trilho = no('div', 'ig__trilho');
+    fotos.forEach((m) => {
+      const src = fonteImagem(m);
+      const item = src ? Object.assign(no('img', 'ig__foto'), { src, alt: '', draggable: false }) : no('div', 'ig__foto ig__foto--vazia');
+      if (!src) item.append(icone(m.tipo === 'video' ? 'reels' : 'imagem', 'ic ic--grande'));
+      trilho.append(item);
+    });
+    area.append(trilho);
+    if (total < 2) {
+      acoes.append(no('span', 'ig__espaco'), icone('salvar'));
+      card.append(topo, area, acoes, legendaIg('ig__legenda'), no('p', 'ig__data', quandoTexto()));
+      return card;
+    }
+    const contador = no('span', 'ig__contador');
+    const anterior = setaPrevia('esquerda', 'Foto anterior');
+    const proxima = setaPrevia('direita', 'Próxima foto');
+    const pontos = no('span', 'ig__pontos');
+    fotos.forEach(() => pontos.append(no('i')));
+    area.append(contador, anterior, proxima);
+    area.tabIndex = 0;
+    area.setAttribute('aria-roledescription', 'carrossel');
+
+    let deslocamento = 0;
+    const posicionar = () => { trilho.style.transform = `translateX(calc(${-slide * 100}% + ${deslocamento}px))`; };
+    const irPara = (i) => {
+      slide = Math.max(0, Math.min(total - 1, i));
+      deslocamento = 0;
+      trilho.classList.remove('ig__trilho--arrastando');
+      posicionar();
+      contador.textContent = `${slide + 1}/${total}`;
+      anterior.hidden = slide === 0;
+      proxima.hidden = slide === total - 1;
+      [...pontos.children].forEach((p, n) => p.classList.toggle('ativo', n === slide));
+      area.setAttribute('aria-label', `Foto ${slide + 1} de ${total}`);
+    };
+    anterior.addEventListener('click', () => irPara(slide - 1));
+    proxima.addEventListener('click', () => irPara(slide + 1));
+    area.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); irPara(slide - 1); }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); irPara(slide + 1); }
+    });
+
+    // Arrastar: segue o dedo; ao soltar, passa de foto se arrastou mais de 1/5 da largura (ou num gesto rápido).
+    let inicioX = null, inicioT = 0;
+    area.addEventListener('pointerdown', (ev) => {
+      if (ev.target.closest('.ig__seta')) return;
+      inicioX = ev.clientX; inicioT = performance.now();
+      trilho.classList.add('ig__trilho--arrastando');
+      area.setPointerCapture(ev.pointerId);
+    });
+    area.addEventListener('pointermove', (ev) => {
+      if (inicioX === null) return;
+      deslocamento = ev.clientX - inicioX;
+      // resistência nas pontas, como no app
+      if ((slide === 0 && deslocamento > 0) || (slide === total - 1 && deslocamento < 0)) deslocamento /= 3;
+      posicionar();
+    });
+    const soltar = () => {
+      if (inicioX === null) return;
+      const largura = area.clientWidth || 1;
+      const rapido = performance.now() - inicioT < 250 && Math.abs(deslocamento) > 30;
+      const passo = Math.abs(deslocamento) > largura / 5 || rapido ? (deslocamento < 0 ? 1 : -1) : 0;
+      inicioX = null;
+      irPara(slide + passo);
+    };
+    area.addEventListener('pointerup', soltar);
+    area.addEventListener('pointercancel', soltar);
+
+    irPara(slide);
+    acoes.append(pontos, icone('salvar'));
     card.append(topo, area, acoes, legendaIg('ig__legenda'), no('p', 'ig__data', quandoTexto()));
     return card;
   }
-  function setaPrevia(nome, passo) {
+  function setaPrevia(nome, rotulo) {
     const b = no('button', `ig__seta ig__seta--${nome}`);
     b.type = 'button';
-    b.setAttribute('aria-label', passo < 0 ? 'Foto anterior' : 'Próxima foto');
+    b.setAttribute('aria-label', rotulo);
     b.append(icone(nome, 'ic ic--p'));
-    b.addEventListener('click', () => { slide += passo; atualizarPrevia(); });
     return b;
   }
 
