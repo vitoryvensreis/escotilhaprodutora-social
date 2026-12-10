@@ -992,6 +992,16 @@ await caso('whatsapp: conversa só com o dono, entende pelo Gemini e o painel ex
   srv.close(); waha.close(); gem.close();
 });
 
+await caso('mídias: arte 3:4 do Canva vira 4:5 no feed (corte no meio); capa e stories não mudam', async () => {
+  const m = await midias.salvar(await png(1080, 1440));
+  assert.equal(banco.midia(m.id)!.largura, 1080);
+  assert.equal(banco.midia(m.id)!.altura, 1350);
+  const capa = await midias.salvar(await png(1080, 1440), { finalidade: 'capa' });
+  assert.equal(banco.midia(capa.id)!.altura, 1440);
+  const quadrado = await midias.salvar(await png(1080, 1080));
+  assert.equal(banco.midia(quadrado.id)!.altura, 1080);
+});
+
 servidor.close();
 googleSrv.close();
 meta.close();

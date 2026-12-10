@@ -31,12 +31,24 @@ Ferramentas:
 - Não apague designs do Canva. Não mexa nos modelos originais: sempre trabalhe numa cópia.
 
 ## Modelos da marca no Canva
-Procure no Canva designs com estes nomes (o Vitor cria e mantém):
-- `Modelo Deliveryzim - Carrossel` (páginas 1080 x 1350: capa, slides do meio, final com "CLICA NO LINK DA BIO E SAIBA MAIS")
-- `Modelo Deliveryzim - Post` (1 página 1080 x 1350)
-- `Modelo Deliveryzim - Stories` (1080 x 1920)
-- `Modelo Deliveryzim - Reels` (vídeo 1080 x 1920, cenas curtas com texto, logo e trilha da biblioteca do Canva)
-Se o modelo do formato não existir, use o caminho B (canvas do painel) e avise no relatório: "Falta o modelo X no Canva".
+Procure no Canva estes designs pelo nome. Eles foram criados em 10/12/2026, e o Vitor pode ajustar o visual:
+- `Modelo Deliveryzim - Carrossel`: 5 páginas (capa, ERRO 1, ERRO 2, lista, final com "CLICA NO LINK DA BIO E SAIBA MAIS").
+- `Modelo Deliveryzim - Post`: 1 página.
+- `Modelo Deliveryzim - Stories`: 1080 x 1920.
+- `Modelo Deliveryzim - Reels`: ainda não existe. Enquanto não existir, reels ficam para o Claude.
+Se faltar o modelo do formato, use o caminho B (canvas do painel) e avise no relatório: "Falta o modelo X no Canva".
+
+Tamanho e corte:
+- Os modelos de feed são 1080 x 1440 (3:4, o padrão do Canva).
+- O painel corta sozinho 45 px em cima e 45 px embaixo, e a arte vira 1080 x 1350 (4:5, o que a API do Instagram aceita).
+- Por isso, nada importante pode ficar nos 45 px de cima ou de baixo. Os modelos já têm essa margem: mantenha.
+
+Logos oficiais (já estão na conta do Canva; nunca use outra, nunca redesenhe):
+- Branca `MAHdXO34vAg`: fundos escuro e laranja.
+- Laranja `MAHdXKnZc18`: fundo creme.
+- Escura `MAHdXBC0oqs`: fundos claros sem laranja.
+- Ícone "Z" `MAHdXHlc6H4`: só quando faltar espaço.
+As imagens dos modelos (celular com apps, caixa, cozinha) são de exemplo. Troque pela imagem de apoio do Gemini ou deixe as do modelo, mas nunca mostre logo de outra empresa em destaque.
 
 ## Passo a passo
 1. `listar_posts` com status `aguardando_arte` e `dias: 30`. Separe os que você faz (carrossel, imagem, story ou reels, sem telas reais). Se não houver nenhum, termine sem mensagem.

@@ -188,6 +188,9 @@ Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
 - As camadas ficam na tabela `artes`, ligadas ao post. Um ajuste lê com `obter_arte` e muda só o que foi pedido.
 - A logo vem de Configurações > Logo das artes: versão clara para fundo escuro ou laranja, versão escura para fundo creme. Envie os arquivos oficiais (`logo-branca.svg` e `logo-colorida.svg`). Sem logo, a arte sai só com o `@deliveryzim` e a ferramenta avisa.
 
+## Arte 3:4 vira 4:5
+O Canva cria posts verticais em 1080 x 1440 (3:4), mas a API da Meta só aceita de 4:5 a 1,91:1. Por isso, toda imagem de feed entre 3:4 e 4:5 é cortada no meio ao chegar (`midias.salvar`) e vira 1080 x 1350. Capas e stories não são cortados. Os modelos da marca no Canva deixam 45 px livres em cima e embaixo para esse corte.
+
 ## Regras do Instagram aplicadas
 
 - Imagens em JPEG, até 8 MB. No feed, proporção entre 4:5 e 1,91:1 (ideal 1080 x 1350), conferida na aprovação. Stories aceitam qualquer imagem (ideal 1080 x 1920) e vídeos de até 60 segundos, sem legenda e sem adesivos (limite da API).

@@ -243,6 +243,16 @@ export class Midias {
       jpeg = r.data;
       largura = r.info.width;
       altura = r.info.height;
+      // Arte 3:4 (padrão novo do Canva, 1080 x 1440) vira 4:5 no feed: corta o mesmo tanto em cima e embaixo.
+      // Os modelos da marca deixam essa faixa livre. A API da Meta só aceita de 4:5 a 1,91:1.
+      const proporcao = largura / altura;
+      if (finalidade === 'feed' && proporcao >= 0.74 && proporcao < 0.8) {
+        const novaAltura = Math.round(largura * 1.25);
+        const topo = Math.floor((altura - novaAltura) / 2);
+        const c = await (sharp(jpeg) as any).extract({ left: 0, top: topo, width: largura, height: novaAltura }).jpeg({ quality: 92, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+        jpeg = c.data;
+        altura = c.info.height;
+      }
     } else if (tipo !== 'jpeg') {
       throw new Error('Para aceitar PNG ou WEBP o servidor precisa da biblioteca sharp. Envie JPEG ou instale o sharp.');
     } else {
