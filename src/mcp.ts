@@ -6,6 +6,7 @@ import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
 import type { ImagensGemini } from './gemini.ts';
+import type { MotorArte, PedidoArte } from './arte.ts';
 import { analisarHorarios, definirHorarios, formatarHorario, horariosAtivos } from './horarios.ts';
 import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
@@ -29,10 +30,12 @@ export class ServidorMcp {
   drive: Drive | null;
   avisos: Avisos | null;
   imagens: ImagensGemini | null;
+  motor: MotorArte | null;
   ferramentas: Ferramenta[];
 
-  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null, imagens: ImagensGemini | null = null) {
+  constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null, imagens: ImagensGemini | null = null, motor: MotorArte | null = null) {
     this.imagens = imagens;
+    this.motor = motor;
     this.avisos = avisos;
     this.servico = servico;
     this.midias = midias;
@@ -211,6 +214,66 @@ export class ServidorMcp {
         executar: async (a, origem) => this.resumo(this.servico.anexarArte(a.id, {
           midia_ids: a.midia_ids ?? [], capa_midia_id: a.capa_midia_id ?? null, thumb_offset_ms: a.capa_quadro_ms ?? null,
         }, origem)),
+      },
+      {
+        name: 'montar_arte',
+        description: 'Monta a arte no canvas do painel: você manda o texto de cada slide (e, se quiser, uma imagem já enviada) e o painel desenha com a marca (fundos, fontes, logo oficial, @deliveryzim, rodapé "2 / 5" + ARRASTA, botão final, bolas de conexão entre slides). Ajusta o tamanho do texto sozinho e RECUSA se algo não couber, dizendo o slide e o campo para encurtar. Devolve midia_ids (na ordem) e links das prévias; depois use anexar_arte. Modelos: capa (título grande centralizado), texto (etiqueta + título + texto), imagem (imagem grande em cima + título), lista (título + 2 a 5 itens), final (título + texto + botão "CLICA NO LINK DA BIO E SAIBA MAIS"). No título, *trecho* sai em destaque; no texto, **trecho** sai em negrito. Fundos: escuro, creme, laranja (alterne; padrão: capa escura, final laranja).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            post_id: { type: 'integer', description: 'Post a que a arte pertence (opcional, guarda o vínculo para editar depois).' },
+            formato: { type: 'string', enum: ['feed', 'story'], description: 'feed = 1080x1350 (padrão); story = 1080x1920, 1 slide.' },
+            slides: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  modelo: { type: 'string', enum: ['capa', 'texto', 'imagem', 'lista', 'final'] },
+                  fundo: { type: 'string', enum: ['escuro', 'creme', 'laranja'] },
+                  etiqueta: { type: 'string', description: 'Ex.: "ERRO 1", "PASSO 2".' },
+                  titulo: { type: 'string', description: 'Até ~8 palavras. *destaque*.' },
+                  texto: { type: 'string', description: 'Até ~30 palavras. **negrito**.' },
+                  itens: { type: 'array', items: { type: 'string' }, description: 'Só no modelo lista (2 a 5).' },
+                  imagem_id: { type: 'integer', description: 'Imagem já enviada (gerar_imagem, enviar_midia ou tela real).' },
+                  botao: { type: 'string', description: 'Só no modelo final; padrão "CLICA NO LINK DA BIO E SAIBA MAIS".' },
+                },
+                required: ['modelo'],
+              },
+            },
+          },
+          required: ['slides'],
+        },
+        executar: async (a, origem) => {
+          if (!this.motor) throw new ErroRegra('Motor de arte indisponível neste servidor.');
+          const pedido: PedidoArte = { formato: a.formato === 'story' ? 'story' : 'feed', slides: Array.isArray(a.slides) ? a.slides : [] };
+          const postId = a.post_id ? Number(a.post_id) : null;
+          if (postId && !this.banco.post(postId)) throw new ErroRegra(`Post #${postId} não encontrado.`);
+          const existe = (id: number) => this.banco.midia(id)?.tipo === 'imagem';
+          const erros = this.motor.conferir(pedido, existe);
+          if (erros.length) throw new ErroRegra(`Arte recusada: ${erros.map((p) => `${p.slide ? `slide ${p.slide}, ` : ''}${p.campo}: ${p.mensagem}`).join(' | ')}`);
+          const r = await this.motor.desenhar(pedido, async (id) => this.midias.lerImagem(this.banco.midia(id)!));
+          if (r.problemas.length) throw new ErroRegra(`Arte recusada: ${r.problemas.map((p) => `slide ${p.slide}, ${p.campo}: ${p.mensagem}`).join(' | ')}`);
+          const ids: number[] = [];
+          const previas: string[] = [];
+          for (let i = 0; i < r.slides.length; i++) {
+            const m = await this.midias.salvar(r.slides[i].png, { finalidade: pedido.formato === 'story' ? 'story' : 'feed', nomeOriginal: `arte${postId ? ` post ${postId}` : ''} slide ${i + 1}` });
+            ids.push(m.id);
+            previas.push(this.midias.urlPublica(m.arquivo));
+          }
+          const arteId = this.banco.criarArte({ post_id: postId, formato: pedido.formato!, pedido, midia_ids: ids, criado_por: origem });
+          this.banco.log(origem, 'montar_arte', postId, { arte_id: arteId, slides: ids.length });
+          return { arte_id: arteId, midia_ids: ids, previas, avisos: r.avisos, proximo_passo: postId ? `Confira as prévias e use anexar_arte com id ${postId} e estes midia_ids.` : 'Confira as prévias e use anexar_arte (ou criar_post) com estes midia_ids.' };
+        },
+      },
+      {
+        name: 'obter_arte',
+        description: 'Camadas da arte montada com montar_arte (texto de cada slide, fundos, imagens). Use num ajuste: copie os slides, mude só o que o Vitor pediu e chame montar_arte de novo.',
+        inputSchema: { type: 'object', properties: { post_id: idSchema, arte_id: { type: 'integer' } } },
+        executar: async (a) => {
+          const arte = a.arte_id ? this.banco.arte(Number(a.arte_id)) : a.post_id ? this.banco.arteDoPost(Number(a.post_id)) : undefined;
+          if (!arte) throw new ErroRegra('Nenhuma arte montada no painel para esse post (a arte pode ter sido feita fora do motor; refaça com montar_arte).');
+          return { arte_id: arte.id, post_id: arte.post_id, formato: arte.formato, slides: arte.pedido.slides, midia_ids: arte.midia_ids, criado_por: arte.criado_por, criado_em: arte.criado_em };
+        },
       },
       {
         name: 'pedir_nova_arte',
@@ -400,7 +463,7 @@ export class ServidorMcp {
         return ok({
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'escotilhaprodutora-social', version: '0.4.0' },
+          serverInfo: { name: 'escotilhaprodutora-social', version: '0.5.0' },
           instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo com arte pronta: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. Fluxo dos agentes: criar_pauta (legenda + briefing, sem arte) -> quem faz a arte usa anexar_arte -> o Vitor aprova ou pede ajuste (status ajuste com motivo_ajuste) -> corrigir com editar_post (texto) ou pedir_nova_arte (arte). O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
         });
       }

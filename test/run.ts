@@ -731,6 +731,76 @@ await caso('gemini: gera imagem de apoio, guarda como mídia e respeita o limite
   gem.close();
 });
 
+await caso('motor de arte: monta os slides com a marca, recusa texto que não cabe e guarda as camadas', async () => {
+  const { MotorArte } = await import('../src/arte.ts');
+  const motor = new MotorArte(banco, join(import.meta.dirname, '..', 'public'));
+  const m3 = new ServidorMcp(servico, midias, banco, config.fuso, drive, null, null, motor);
+  const chamar = (args: unknown) => m3.processar({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'montar_arte', arguments: args } }, 'hermes');
+  // logo em SVG vira PNG guardado no banco
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80"><rect width="300" height="80" rx="20" fill="#fff"/></svg>');
+  const lg = await motor.salvarLogo('clara', svg);
+  assert.ok(lg.altura <= 160 && lg.largura > 0);
+  await assert.rejects(() => motor.salvarLogo('escura', Buffer.from('nada a ver')), /não reconhecido/);
+  const apoio = await midias.salvar(await png(1200, 900));
+  const pauta = servico.criarPauta({ briefing: 'Carrossel teste', legenda: 'Legenda #deliveryzim', agendado_para: new Date(Date.now() + 5 * 86400_000).toISOString() } as any, 'hermes');
+  const r = await chamar({ post_id: pauta.id, slides: [
+    { modelo: 'capa', titulo: 'Sábado sem *caos* no delivery', texto: 'Tudo **na mesma tela**.', imagem_id: apoio.id },
+    { modelo: 'texto', etiqueta: 'Erro 1', titulo: 'Pedido no *papel*', texto: 'Letra que ninguém entende.' },
+    { modelo: 'lista', titulo: 'O que muda', itens: ['Cozinha sem papel', 'Caixa certo'] },
+    { modelo: 'final', titulo: 'Teste o *Deliveryzim*' },
+  ] }) as any;
+  assert.equal(r.result.isError, undefined, JSON.stringify(r));
+  const out = r.result.structuredContent;
+  assert.equal(out.midia_ids.length, 4);
+  for (const id of out.midia_ids) {
+    const m = banco.midia(id)!;
+    assert.equal(m.tipo, 'imagem');
+    assert.equal(m.largura, 1080);
+    assert.equal(m.altura, 1350);
+  }
+  const arte = banco.arte(out.arte_id)!;
+  assert.equal(arte.post_id, pauta.id);
+  assert.equal(arte.pedido.slides[1].etiqueta, 'Erro 1');
+  assert.deepEqual(arte.midia_ids, out.midia_ids);
+  const ob = await m3.processar({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'obter_arte', arguments: { post_id: pauta.id } } }, 'hermes') as any;
+  assert.equal(ob.result.structuredContent.slides[0].titulo, 'Sábado sem *caos* no delivery');
+  // a arte montada passa nas regras do anexar_arte
+  const anexado = servico.anexarArte(pauta.id, { midia_ids: out.midia_ids }, 'hermes');
+  assert.equal(anexado.status, 'aguardando_aprovacao');
+  assert.equal(anexado.tipo, 'carrossel');
+  // texto que não cabe: recusa e não salva nada
+  const antes = (banco.db.prepare('SELECT COUNT(*) AS n FROM midias').get() as any).n;
+  const longo = 'palavra '.repeat(14).trim();
+  const ruim = await chamar({ slides: [{ modelo: 'texto', titulo: longo, texto: 'texto comprido demais '.repeat(14) }, { modelo: 'final', titulo: 'Fim' }] }) as any;
+  assert.equal(ruim.result.isError, true);
+  assert.match(ruim.result.content[0].text, /slide 1, titulo: Título com mais de 12 palavras/);
+  // o que não cabe na caixa nem no menor tamanho volta null (o motor recusa o slide)
+  assert.equal(await motor.textoQueCabe('<span>palavra palavra palavra palavra</span>', 'titulo', { largura: 200, altura: 60 }, { max: 80, min: 70 }), null);
+  assert.equal((banco.db.prepare('SELECT COUNT(*) AS n FROM midias').get() as any).n, antes);
+  // estrutura: sem título, lista sem itens, imagem inexistente, carrossel todo de uma cor
+  const est = await chamar({ slides: [{ modelo: 'texto', fundo: 'creme' }, { modelo: 'lista', fundo: 'creme', titulo: 'x' }, { modelo: 'imagem', fundo: 'creme', imagem_id: 999999 }] }) as any;
+  assert.equal(est.result.isError, true);
+  const msg = est.result.content[0].text;
+  assert.match(msg, /Slide sem título/);
+  assert.match(msg, /2 a 5 itens/);
+  assert.match(msg, /não encontrada/);
+  assert.match(msg, /Alterne os fundos/);
+  // story: 1080x1920 e 1 slide só
+  const st = await chamar({ formato: 'story', slides: [{ modelo: 'capa', titulo: 'Novidade no *cardápio*' }] }) as any;
+  assert.equal(st.result.isError, undefined, JSON.stringify(st));
+  assert.equal(banco.midia(st.result.structuredContent.midia_ids[0])!.altura, 1920);
+  // painel: logo aparece nas configurações e a rota da prévia responde
+  const login = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ senha }), redirect: 'manual' });
+  const ck = String(login.headers.get('set-cookie') ?? '').split(';')[0];
+  const pag = await (await fetch(`${base}/configuracoes`, { headers: { cookie: ck } })).text();
+  assert.match(pag, /Logo das artes/);
+  assert.match(pag, /\/marca\/logo\/clara\.png/);
+  const prev = await fetch(`${base}/marca/logo/clara.png`, { headers: { cookie: ck } });
+  assert.equal(prev.status, 200);
+  assert.equal(prev.headers.get('content-type'), 'image/png');
+  assert.equal((await fetch(`${base}/marca/logo/clara.png`, { redirect: 'manual' })).headers.get('location'), '/login', 'sem login não vê');
+});
+
 await caso('modo automático: aprova só o que foi revisado, segura o resto e avisa', async () => {
   const { aprovarAutomatico, textoAviso, conferirAgenda, situacaoRevisao } = await import('../src/autonomo.ts');
   // desligado: nada acontece

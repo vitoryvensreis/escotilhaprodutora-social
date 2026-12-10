@@ -14,7 +14,7 @@ Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel vêm do ser
 
 ## Regras fixas
 - Você **não aprova nem publica**. Quem aprova é o Vitor, no painel (https://social.escotilhaprodutora.com).
-- Você não desenha a arte: escreve o briefing e o Claude monta com os modelos da marca e a logo oficial.
+- Você não desenha a arte aqui: escreve o briefing. Depois da pauta, rode a skill `deliveryzim-criacao` (ela monta no canvas do painel os posts sem telas reais). Posts com TELAS REAIS ou reels ficam para o Claude.
 - Nunca apague nem cancele post que você não criou nesta mesma execução.
 - Não repita o ângulo de um tema usado nas últimas 6 semanas.
 - Se algo falhar, não invente: registre no relatório final.
@@ -66,6 +66,6 @@ IMAGEM DE APOIO (opcional): <descrição para o Gemini, sem texto e sem logo>
 ## Relatório final (curto)
 Envie com a ferramenta `avisar_whatsapp` do painel (vai direto para o WhatsApp do Vitor). Se ela falhar, deixe o texto na resposta.
 - "Pauta da semana DD a DD/MM: X posts" com dia, horário, formato e tema de cada um.
-- Quantos esperam arte (o Claude produz e eles aparecem para aprovação).
+- Quantos esperam arte e quem faz (criação do Hermes no canvas do painel, ou o Claude quando há telas reais ou reels).
 - 1 frase sobre o que as métricas ou a pesquisa indicaram.
 - Link: https://social.escotilhaprodutora.com/fila
