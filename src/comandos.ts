@@ -90,7 +90,7 @@ export class ComandosWhatsapp {
     }
     const video = p.midias.find((x) => x.tipo === 'video');
     const links = foi ? '' : `\n${imagens.slice(0, 10).map((img, i) => `Slide ${i + 1}: ${img.url}`).join('\n')}${video ? `\nVídeo: ${video.url}` : ''}`;
-    return `${this.linha(p)}\nStatus: ${p.status.replace(/_/g, ' ')}${links}\n\nLegenda:\n${String(p.legenda ?? '').slice(0, 900)}${rodape ? `\n\nResponda "aprovar ${p.id}" ou "ajuste ${p.id} o que mudar".` : ''}`;
+    return `${this.linha(p)}\nStatus: ${p.status.replace(/_/g, ' ')}${p.permalink ? `\nNo Instagram: ${p.permalink}` : ''}${links}\n\nLegenda:\n${String(p.legenda ?? '').slice(0, 900)}${rodape ? `\n\nResponda "aprovar ${p.id}" ou "ajuste ${p.id} o que mudar".` : ''}`;
   }
 
   // Devolve o texto da resposta (null = não responder).

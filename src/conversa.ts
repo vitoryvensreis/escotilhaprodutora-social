@@ -6,6 +6,7 @@ import type { Servico } from './servico.ts';
 import { ErroRegra } from './servico.ts';
 import type { ComandosWhatsapp } from './comandos.ts';
 import { formatarDataLocal } from './util.ts';
+import { resumoMetricas } from './analise.ts';
 
 export type Acao = { tipo: 'aprovar' | 'ajuste' | 'cancelar' | 'ver' | 'confirmar' | 'desistir'; ids?: number[]; motivo?: string };
 type Turno = { quem: 'vitor' | 'painel'; texto: string };
@@ -25,7 +26,10 @@ Você pode pedir ao painel estas ações (campo "acoes"):
 - confirmar: há uma confirmação pendente e ele concordou ("sim", "pode", "confirmo").
 - desistir: há uma confirmação pendente e ele recusou.
 Regras:
-- Use só ids que aparecem na FILA abaixo. Descubra o post pelo dia, horário, tema ou pela conversa. Se não der para saber qual é, não faça ação: pergunte.
+- Para aprovar, ajustar ou cancelar use só ids da FILA. Para ver, pode usar também os PUBLICADOS.
+- Se ele pedir para ver/mandar um post ("me manda o de hoje"), coloque a ação ver com o id. Nunca responda que vai buscar ou mandar sem colocar a ação.
+- Métricas: use só os números de MÉTRICAS abaixo; se não houver, diga que ainda não tem dado.
+- Use só ids que aparecem na FILA ou nos PUBLICADOS abaixo. Descubra o post pelo dia, horário, tema ou pela conversa. Se não der para saber qual é, não faça ação: pergunte.
 - Na dúvida entre aprovar e só comentar, não aprove: pergunte.
 - Nunca diga que já aprovou, cancelou ou ajustou: o painel faz e acrescenta o resultado à sua resposta. Escreva só uma frase curta de conversa.
 - Não invente números de métricas nem funções do sistema.`;
@@ -58,7 +62,7 @@ export class ConversaWhatsapp {
   }
 
   // A fila que o Gemini enxerga (é dela que saem os ids que ele pode usar).
-  contexto(): { texto: string; ids: Set<number> } {
+  contexto(): { texto: string; ids: Set<number>; idsVer: Set<number> } {
     const agora = Date.now();
     const posts = this.banco.listarPosts({ status: ['aguardando_aprovacao', 'ajuste', 'aguardando_arte', 'aprovado', 'rascunho', 'erro'] })
       .filter((p) => !p.agendado_para || new Date(p.agendado_para).getTime() > agora - 86400_000)
@@ -67,17 +71,35 @@ export class ConversaWhatsapp {
       const tema = String(p.legenda ?? '').split('\n')[0].trim().slice(0, 80) || String(p.briefing ?? '').slice(0, 80);
       return `#${p.id} | ${formatarDataLocal(p.agendado_para, this.fuso)} | ${p.tipo} | ${p.status}${p.motivo_ajuste && p.status === 'ajuste' ? ` (ajuste pedido: ${p.motivo_ajuste.slice(0, 80)})` : ''} | ${tema}`;
     });
-    const publicados = this.banco.listarPosts({ status: ['publicado'] }).slice(-5).map((p) => `#${p.id} publicado ${formatarDataLocal(p.agendado_para, this.fuso)}: ${String(p.legenda ?? '').split('\n')[0].slice(0, 60)}`);
+    const pubs = this.banco.listarPosts({ status: ['publicado'] }).slice(-10);
+    const publicados = pubs.map((p) => `#${p.id} publicado ${formatarDataLocal(p.publicado_em ?? p.agendado_para, this.fuso)} (${p.tipo}): ${String(p.legenda ?? '').split('\n')[0].slice(0, 60)}`);
+    const metricas = this.metricas();
     const pend = this.comandos.pendente();
     const hoje = formatarDataLocal(new Date().toISOString(), this.fuso);
     const texto = [
       `Agora: ${hoje} (fuso de Fortaleza).`,
       'FILA (id | quando | formato | status | tema):',
       linhas.length ? linhas.join('\n') : '(vazia)',
-      publicados.length ? `Últimos publicados:\n${publicados.join('\n')}` : '',
+      publicados.length ? `PUBLICADOS (mais recentes por último):\n${publicados.join('\n')}` : 'PUBLICADOS: nenhum ainda.',
+      `MÉTRICAS:\n${metricas}`,
       pend ? `CONFIRMAÇÃO PENDENTE: ${pend.acao} ${pend.ids.map((i) => `#${i}`).join(', ')}.` : 'Nenhuma confirmação pendente.',
     ].filter(Boolean).join('\n');
-    return { texto, ids: new Set(posts.map((p) => p.id)) };
+    return { texto, ids: new Set(posts.map((p) => p.id)), idsVer: new Set([...posts.map((p) => p.id), ...pubs.map((p) => p.id)]) };
+  }
+
+  // Resumo curto dos últimos 7 dias (o que o painel já leu da Meta).
+  metricas(): string {
+    try {
+      const r = resumoMetricas(this.banco, this.fuso, 7, () => null);
+      const k = r.kpis;
+      const v = (x: { valor: number | null; anterior: number | null }) => x.valor === null ? 'sem dado' : `${x.valor}${x.anterior !== null ? ` (semana anterior: ${x.anterior})` : ''}`;
+      const linhas = [
+        `Últimos 7 dias: seguidores ${v(k.seguidores)}, alcance ${v(k.alcance)}, visualizações ${v(k.visualizacoes)}, interações ${v(k.interacoes)}, novos seguidores ${v(k.novos_seguidores)}, cliques no link ${v(k.cliques_link)}.`,
+        ...r.posts.slice(0, 8).map((p) => `Post #${p.id} (${p.tipo}): alcance ${p.alcance ?? '-'}, visualizações ${p.visualizacoes ?? '-'}, curtidas ${p.curtidas ?? '-'}, comentários ${p.comentarios ?? '-'}, salvamentos ${p.salvamentos ?? '-'}, compartilhamentos ${p.compartilhamentos ?? '-'}`),
+      ];
+      if (r.atualizadoEm) linhas.push(`Lido da Meta em ${formatarDataLocal(r.atualizadoEm, this.fuso)}.`);
+      return linhas.join('\n');
+    } catch { return 'sem dados de métricas.'; }
   }
 
   private async perguntar(mensagem: string): Promise<{ resposta: string; acoes: Acao[] }> {
@@ -119,7 +141,7 @@ export class ConversaWhatsapp {
       const texto = (j?.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
       const dados = JSON.parse(texto);
       const acoes: Acao[] = (Array.isArray(dados.acoes) ? dados.acoes : [])
-        .map((a: any) => ({ tipo: a.tipo, ids: (Array.isArray(a.ids) ? a.ids : []).map(Number).filter((n: number) => ctx.ids.has(n)), motivo: a.motivo ? String(a.motivo) : undefined }))
+        .map((a: any) => ({ tipo: a.tipo, ids: (Array.isArray(a.ids) ? a.ids : []).map(Number).filter((n: number) => (a.tipo === 'ver' ? ctx.idsVer : ctx.ids).has(n)), motivo: a.motivo ? String(a.motivo) : undefined }))
         .filter((a: Acao) => ['confirmar', 'desistir'].includes(a.tipo) || a.ids!.length > 0);
       return { resposta: String(dados.resposta ?? '').trim(), acoes };
     }

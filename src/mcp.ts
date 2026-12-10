@@ -13,7 +13,7 @@ import { ErroRegra } from './servico.ts';
 import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
 
-const VERSAO = '0.6.0';
+const VERSAO = '0.6.1';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Ferramenta = {

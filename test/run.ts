@@ -973,6 +973,15 @@ await caso('whatsapp: conversa só com o dono, entende pelo Gemini e o painel ex
   await msg('558599990000@c.us', 'ver ' + a);
   assert.match(enviados.at(-1).text, new RegExp(`Slide 1: http`), 'sem WAHA Plus manda o link do slide');
 
+  // post já publicado: pode ver (não aprovar); o link do Instagram vai junto
+  geminiFora = false;
+  banco.atualizarPost(d4, { status: 'publicado', permalink: 'https://www.instagram.com/p/teste/' });
+  respostaGemini = () => ({ resposta: 'Olha ele aí.', acoes: [{ tipo: 'ver', ids: [d4] }, { tipo: 'aprovar', ids: [d4] }] });
+  await msg('558599990000@c.us', 'me manda o post de hoje');
+  assert.match(enviados.at(-1).text, /Olha ele aí\.[\s\S]*No Instagram: https:\/\/www\.instagram\.com\/p\/teste\/[\s\S]*Slide 1: http/);
+  assert.doesNotMatch(enviados.at(-1).text, /Aprovado|Não aprovado/, 'publicado não entra nas ações de aprovar');
+  assert.match(pedidosGemini.at(-1).j.contents.at(-1).parts[0].text, /PUBLICADOS[\s\S]*MÉTRICAS:/);
+
   // ligar o webhook mantém os webhooks de outros sistemas; desligar tira só o nosso
   const url = `${config.baseUrl}/whatsapp/webhook/${segredo}`;
   await avisos.definirWebhook(url, true);
