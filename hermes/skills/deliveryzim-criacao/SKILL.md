@@ -1,7 +1,7 @@
 ---
 name: deliveryzim-criacao
-description: Cria a arte dos posts do @deliveryzim que estão esperando arte no painel Social. O texto é seu; a arte é montada no Canva (editável pelo Vitor) a partir dos modelos da marca e exportada para o painel; o Gemini (gerar_imagem) faz só imagem de apoio. Sem Canva, usa o canvas do painel (montar_arte). Use depois da pauta, nos ajustes de arte ou quando pedirem "criar as artes" ou "atualizar a arte do post N com a versão do Canva".
-version: 2.0.0
+description: Cria a arte (e os reels) dos posts do @deliveryzim que estão esperando arte no painel Social. O texto é seu; a arte e o vídeo são montados no Canva (editável pelo Vitor) a partir dos modelos da marca e exportada para o painel; o Gemini (gerar_imagem) faz só imagem de apoio. Sem Canva, usa o canvas do painel (montar_arte). Use depois da pauta, nos ajustes de arte ou quando pedirem "criar as artes" ou "atualizar a arte do post N com a versão do Canva".
+version: 2.1.0
 author: Escotilha Produtora
 metadata:
   hermes:
@@ -26,7 +26,7 @@ Ferramentas:
 - Você não aprova nem publica. Quem aprova é o Vitor (painel ou conversa no WhatsApp).
 - Nunca crie arte "do zero" com IA do Canva sem partir de um modelo da marca, e nunca redesenhe ou distorça a logo. As cores, fontes e a logo vêm do modelo.
 - Nunca use imagem do Gemini como post sozinha.
-- Post cujo briefing pede **TELAS REAIS** do sistema ou é **reels**: não faça. Deixe esperando arte (o Claude faz).
+- Post cujo briefing pede **TELAS REAIS** do sistema: não faça. Deixe esperando arte (o Claude faz). Reels: faça pelo Canva (seção Reels); sem o modelo de reels, deixe para o Claude.
 - Nunca prometa função que o sistema não tem (skill de marca).
 - Não apague designs do Canva. Não mexa nos modelos originais: sempre trabalhe numa cópia.
 
@@ -35,10 +35,11 @@ Procure no Canva designs com estes nomes (o Vitor cria e mantém):
 - `Modelo Deliveryzim - Carrossel` (páginas 1080 x 1350: capa, slides do meio, final com "CLICA NO LINK DA BIO E SAIBA MAIS")
 - `Modelo Deliveryzim - Post` (1 página 1080 x 1350)
 - `Modelo Deliveryzim - Stories` (1080 x 1920)
+- `Modelo Deliveryzim - Reels` (vídeo 1080 x 1920, cenas curtas com texto, logo e trilha da biblioteca do Canva)
 Se o modelo do formato não existir, use o caminho B (canvas do painel) e avise no relatório: "Falta o modelo X no Canva".
 
 ## Passo a passo
-1. `listar_posts` com status `aguardando_arte` e `dias: 30`. Separe os que você faz (carrossel, imagem ou story, sem telas reais e sem reels). Se não houver nenhum, termine sem mensagem.
+1. `listar_posts` com status `aguardando_arte` e `dias: 30`. Separe os que você faz (carrossel, imagem, story ou reels, sem telas reais). Se não houver nenhum, termine sem mensagem.
 2. Para cada post, leia `briefing`, `legenda`, `tipo`, `motivo_ajuste` e `observacao`.
    - Se o post voltou de um ajuste e a observação tem um link do Canva ("Canva: ..."), edite ESSE design e mude só o que o motivo pede.
 3. **Texto:** para cada slide, título (até 8 palavras) e texto (até 30 palavras), seguindo o briefing. Carrossel de 5: capa, 3 do meio, final.
@@ -57,10 +58,22 @@ Use se o Canva falhar, se faltar o modelo, ou se a exportação não vier certa:
 - `montar_arte` com `post_id`, `formato` e `slides` (modelos capa, texto, imagem, lista, final; `*destaque*` no título, `**negrito**` no texto; `imagem_id` = id do `gerar_imagem`). Se recusar, encurte o que foi apontado e tente de novo (até 3 vezes).
 - `anexar_arte` com os `midia_ids` devolvidos.
 
+### Reels (vídeo no Canva)
+Só com o `Modelo Deliveryzim - Reels` no Canva e um roteiro cena a cena no briefing.
+1. Copie o modelo com o nome `Deliveryzim #<id> - <tema>`.
+2. Uma página do modelo por cena do roteiro. Em cada uma, troque o texto pelo da cena, com até 8 palavras e grande. Gancho forte na primeira cena (2 segundos). A última cena chama para o link da bio.
+3. Duração total de 10 a 30 segundos. Ajuste a duração de cada página para dar tempo de ler (cerca de 1 segundo a cada 3 palavras, mínimo 2 s).
+4. Imagens de apoio: só as do `gerar_imagem` (sem texto). Trilha: só a que já está no modelo ou da biblioteca do Canva liberada para redes sociais. Nunca música de fora.
+5. Exporte em **MP4** 1080 x 1920.
+6. `enviar_midia` com o link do MP4 (até 300 MB). Para a capa, exporte a primeira página em PNG e mande com `enviar_midia` e `finalidade: capa`.
+7. `anexar_arte` com o id do post, `midia_ids: [id do vídeo]` e `capa_midia_id` (ou `capa_quadro_ms: 0` se a capa falhar).
+8. `editar_post` só com `observacao`: o texto atual + `Canva: <link de edição>`.
+- Se o Canva não exportar o vídeo, ou ele sair fora de 9:16, sem som quebrado ou com mais de 90 s, não anexe: deixe para o Claude e diga o motivo no relatório.
+
 ### Atualizar com a versão editada no Canva
 Quando o Vitor disser que editou um post no Canva ("atualiza o post 12 com o Canva"):
 1. `obter_post` e pegue o link "Canva:" da observação.
-2. Exporte o design em PNG, `enviar_midia` de cada página, e `editar_post` com os novos `midia_ids` na ordem (o post volta para a aprovação dele).
+2. Exporte o design (PNG por página; reels em MP4), `enviar_midia` de cada arquivo, e `editar_post` com os novos `midia_ids` na ordem (o post volta para a aprovação dele).
 
 ## Conferência antes de anexar
 - Número de páginas exportadas = número de slides planejados.
@@ -72,6 +85,6 @@ Quando o Vitor disser que editou um post no Canva ("atualiza o post 12 com o Can
 Com `avisar_whatsapp`:
 - "Artes prontas: N post(s) aguardando sua aprovação."
 - Um por linha: "#ID dia DD/MM HHh: título da capa (Canva | painel)".
-- Os que ficaram para o Claude (telas reais, reels) e os que falharam, com o motivo.
+- Os que ficaram para o Claude (telas reais, ou reels sem o modelo) e os que falharam, com o motivo.
 - "Para editar: abra o link do Canva na observação do post. Depois me peça para atualizar."
 - Link: https://social.escotilhaprodutora.com/fila

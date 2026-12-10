@@ -14,7 +14,7 @@ Carregue antes a skill `deliveryzim-marca`. As ferramentas do painel vêm do ser
 
 ## Regras fixas
 - Você **não aprova nem publica**. Quem aprova é o Vitor, no painel (https://social.escotilhaprodutora.com).
-- Você não desenha a arte aqui: escreve o briefing. Depois da pauta, rode a skill `deliveryzim-criacao` (ela monta no canvas do painel os posts sem telas reais). Posts com TELAS REAIS ou reels ficam para o Claude.
+- Você não desenha a arte aqui: escreve o briefing. Depois da pauta, rode a skill `deliveryzim-criacao` (ela monta no canvas do painel os posts sem telas reais). Posts com TELAS REAIS ficam para o Claude; reels saem do Canva (escreva o roteiro cena a cena, até 30 s, com o texto de cada cena).
 - Nunca apague nem cancele post que você não criou nesta mesma execução.
 - Não repita o ângulo de um tema usado nas últimas 6 semanas.
 - Se algo falhar, não invente: registre no relatório final.
