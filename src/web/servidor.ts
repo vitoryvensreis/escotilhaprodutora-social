@@ -10,6 +10,7 @@ import { analisarHorarios, definirHorarios, horariosAtivos, voltarAoPadrao } fro
 import { lerConfigAuto, salvarConfigAuto } from '../autonomo.ts';
 import type { Servico, PostCompleto } from '../servico.ts';
 import type { ServidorMcp } from '../mcp.ts';
+import type { MotorArte } from '../arte.ts';
 import type { Rotinas } from '../rotinas.ts';
 import { ErroRegra } from '../servico.ts';
 import { ErroDrive, importarDoDrive, type Drive } from '../drive.ts';
@@ -26,7 +27,7 @@ const TIPOS_MIME: Record<string, string> = {
 const SESSAO_DIAS = 30;
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive };
+type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive; motor?: MotorArte | null };
 
 class ErroHttp extends Error {
   status: number;
@@ -351,6 +352,30 @@ export function criarServidor(d: Deps): Server {
       return;
     }
 
+    // ----- logo das artes (motor de arte) -----
+    const mLogo = /^\/marca\/logo\/(clara|escura)$/.exec(caminho);
+    if (mLogo && metodo === 'POST') {
+      exigirCsrfCabecalho();
+      if (!d.motor) { json(res, 503, { erro: 'Motor de arte indisponível.' }); return; }
+      try {
+        const r = await d.motor.salvarLogo(mLogo[1] as 'clara' | 'escura', await lerCorpo(req, 3 * 1024 * 1024));
+        banco.log('painel', 'logo_artes', null, { variante: mLogo[1], ...r });
+        json(res, 200, { ok: true, url: `/marca/logo/${mLogo[1]}.png?v=${Date.now()}` });
+      } catch (e) {
+        json(res, 422, { erro: (e as Error).message });
+      }
+      return;
+    }
+    const mLogoVer = /^\/marca\/logo\/(clara|escura)\.png$/.exec(caminho);
+    if (mLogoVer && metodo === 'GET') {
+      const v = banco.getConfig(`marca_logo_${mLogoVer[1]}`);
+      if (!v) { res.writeHead(404); res.end(); return; }
+      const buf = Buffer.from(v, 'base64');
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': buf.length, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' });
+      res.end(buf);
+      return;
+    }
+
     const mMini = /^\/midias\/(\d+)\/miniatura$/.exec(caminho);
     if (mMini && metodo === 'POST') {
       exigirCsrfCabecalho();
@@ -621,6 +646,7 @@ export function criarServidor(d: Deps): Server {
         token: { status: banco.getConfig('token_status'), conferidoEm: banco.getConfig('token_conferido_em'), erro: banco.getConfig('token_erro') },
         baseUrl: config.baseUrl, fuso: config.fuso,
         horarios: horariosAtivos(banco, config.horariosPadrao), analise: analisarHorarios(banco, config.fuso, config.horariosPadrao), auto: lerConfigAuto(banco),
+        logos: { clara: Boolean(banco.getConfig('marca_logo_clara')), escura: Boolean(banco.getConfig('marca_logo_escura')) },
       }));
       return;
     }

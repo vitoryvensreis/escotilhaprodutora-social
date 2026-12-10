@@ -180,6 +180,17 @@ const MIGRACOES: string[] = [
   `ALTER TABLE posts ADD COLUMN briefing TEXT;
   ALTER TABLE posts ADD COLUMN motivo_ajuste TEXT;
   ALTER TABLE posts ADD COLUMN ajustes INTEGER NOT NULL DEFAULT 0;`,
+  // v0.5: artes em camadas montadas pelo painel (motor de arte), para editar e desenhar de novo.
+  `CREATE TABLE artes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+    formato TEXT NOT NULL,
+    pedido TEXT NOT NULL,
+    midia_ids TEXT NOT NULL,
+    criado_por TEXT NOT NULL,
+    criado_em TEXT NOT NULL
+  );
+  CREATE INDEX artes_post ON artes(post_id);`,
 ];
 
 export class Banco {
@@ -281,6 +292,23 @@ export class Banco {
     const sets = chaves.map((k) => `${k} = ?`).join(', ');
     const valores = chaves.map((k) => (campos[k] ?? null) as string | number | null);
     this.db.prepare(`UPDATE posts SET ${sets}, atualizado_em = ? WHERE id = ?`).run(...valores, agoraIso(), id);
+  }
+
+  // ---------- artes (motor de arte) ----------
+  criarArte(dados: { post_id: number | null; formato: string; pedido: unknown; midia_ids: number[]; criado_por: string }): number {
+    const r = this.db.prepare('INSERT INTO artes (post_id, formato, pedido, midia_ids, criado_por, criado_em) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(dados.post_id, dados.formato, JSON.stringify(dados.pedido), JSON.stringify(dados.midia_ids), dados.criado_por, agoraIso());
+    return Number(r.lastInsertRowid);
+  }
+
+  arte(id: number): { id: number; post_id: number | null; formato: string; pedido: any; midia_ids: number[]; criado_por: string; criado_em: string } | undefined {
+    const l = this.db.prepare('SELECT * FROM artes WHERE id = ?').get(id) as any;
+    return l ? { ...l, pedido: JSON.parse(l.pedido), midia_ids: JSON.parse(l.midia_ids) } : undefined;
+  }
+
+  arteDoPost(postId: number): ReturnType<Banco['arte']> {
+    const l = this.db.prepare('SELECT id FROM artes WHERE post_id = ? ORDER BY id DESC LIMIT 1').get(postId) as { id: number } | undefined;
+    return l ? this.arte(l.id) : undefined;
   }
 
   // ---------- mídias ----------

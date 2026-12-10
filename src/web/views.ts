@@ -598,6 +598,7 @@ export function paginaConfiguracoes(op: {
   token: { status: string | null; conferidoEm: string | null; erro: string | null };
   baseUrl: string; fuso: string;
   horarios: { horarios: string[]; definicao: Definicao | null }; analise: Analise; auto: ConfigAuto;
+  logos?: { clara: boolean; escura: boolean };
 }): string {
   const d = op.drive;
   const blocoDrive = !d.configurado ? `
@@ -648,6 +649,17 @@ export function paginaConfiguracoes(op: {
           </label>
           <button class="botao botao--principal">${icone('check')}Salvar</button>
         </form>
+      </section>
+      <section class="painel-bloco" id="logo-artes">
+        <h2>${icone('upload')} Logo das artes</h2>
+        <p>A logo oficial que o painel coloca no topo de cada arte montada pelos agentes. Envie em SVG ou PNG com fundo transparente.</p>
+        ${(['clara', 'escura'] as const).map((v) => `
+        <div class="linha-config logo-artes" data-logo="${v}">
+          <div class="logo-artes__previa logo-artes__previa--${v}">${op.logos?.[v] ? `<img src="/marca/logo/${v}.png" alt="Logo ${v === 'clara' ? 'clara' : 'escura'} atual">` : '<span>Nenhuma enviada</span>'}</div>
+          <div><strong>${v === 'clara' ? 'Versão clara' : 'Versão escura'}</strong><p class="discreto">${v === 'clara' ? 'Usada nos fundos escuro e laranja (ex.: logo-branca.svg).' : 'Usada no fundo creme (ex.: logo-colorida.svg).'}</p></div>
+          <label class="botao">${icone('upload')}${op.logos?.[v] ? 'Trocar' : 'Enviar'}<input type="file" accept=".svg,.png,image/svg+xml,image/png" hidden data-enviar-logo="${v}"></label>
+          <p class="discreto logo-artes__status" role="status" aria-live="polite"></p>
+        </div>`).join('')}
       </section>
       <section class="painel-bloco">
         <h2>${icone('relogio')} Horários de postagem</h2>

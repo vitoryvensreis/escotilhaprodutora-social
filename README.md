@@ -142,6 +142,8 @@ Servidor MCP HTTP com cabeçalho:
 | `anexar_arte` | Anexa a arte a uma pauta e manda para aprovação (confere as regras do Instagram) |
 | `pedir_nova_arte` | Post com ajuste pedido em que o problema é a arte: volta para "Esperando arte" com briefing novo |
 | `gerar_imagem` | Imagem de apoio do Gemini (sem texto, sem logo), guardada no Drive |
+| `montar_arte` | Canvas do painel: recebe o texto de cada slide (e imagens já enviadas) e desenha a arte com a marca; recusa o que não cabe; devolve as mídias |
+| `obter_arte` | Camadas de uma arte montada (para ajustar só o que foi pedido) |
 | `metricas_posts` | Última leitura das métricas de cada post |
 | `metricas_conta` | Números da conta por dia |
 | `resumo_metricas` | Resumo do período para análise: totais, série, formatos, ranking, horários e público |
@@ -151,6 +153,19 @@ Horários aceitam `AAAA-MM-DDTHH:MM` no fuso de Fortaleza ou ISO com fuso.
 
 ### Horários de postagem
 `HORARIOS_PADRAO` no `.env` só vale no começo. Toda manhã (6h) o painel confere se já há dados e, no máximo uma vez por semana, recalcula: pontua cada hora entre 8h e 22h pelos seguidores online nela e na hora seguinte, mais o alcance médio dos posts publicados naquela hora (com 2 posts ou mais). O agente pode ajustar com `definir_horarios` (com motivo) e o cálculo automático respeita a escolha por 7 dias. Em Configurações aparece de onde vieram os horários, com botões para recalcular ou voltar aos iniciais.
+
+## Motor de arte (canvas do painel)
+
+`montar_arte` desenha cada slide no próprio servidor, com o `sharp` (texto pelo Pango, com as fontes de `public/fonts`): sem navegador e sem dependência nova.
+
+- Formatos: feed 1080 x 1350 e stories 1080 x 1920.
+- Modelos: `capa`, `texto`, `imagem`, `lista` e `final` (botão "CLICA NO LINK DA BIO E SAIBA MAIS").
+- Fundos: escuro `#1d100d`, creme `#FFF3E6` e laranja `#FF5825`. O padrão é capa escura, slides do meio alternando e final laranja. O carrossel não pode ter uma cor só.
+- Em todo slide: logo e `@deliveryzim` no topo. Nos slides do meio, rodapé "2 / 5" e "ARRASTA". Bolas de conexão atravessam a divisa entre um slide e o próximo, numa cor diferente dos dois fundos.
+- No título, `*trecho*` sai em destaque. No texto, `**trecho**` sai em negrito.
+- O tamanho do texto é ajustado sozinho, com mínimos legíveis. Se algo não couber, ou passar de 12 palavras no título ou 45 no texto, a ferramenta recusa e diz o slide e o campo. Nada é salvo.
+- As camadas ficam na tabela `artes`, ligadas ao post. Um ajuste lê com `obter_arte` e muda só o que foi pedido.
+- A logo vem de Configurações > Logo das artes: versão clara para fundo escuro ou laranja, versão escura para fundo creme. Envie os arquivos oficiais (`logo-branca.svg` e `logo-colorida.svg`). Sem logo, a arte sai só com o `@deliveryzim` e a ferramenta avisa.
 
 ## Regras do Instagram aplicadas
 
@@ -188,7 +203,9 @@ Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o se
 
 ### Fluxo dos agentes
 1. **Pauta** (Hermes, sexta 19h, skill `deliveryzim-pauta`): pesquisa, escolhe temas pelas métricas e cria cada post com `criar_pauta` (legenda + briefing). Status "Esperando arte".
-2. **Arte** (Claude, tarefa agendada 2x por dia): monta as artes com os modelos da marca, a logo oficial e as telas reais; usa `gerar_imagem` só para imagens de apoio; `anexar_arte` manda para aprovação.
+2. **Arte**:
+   - **Hermes** (skill `deliveryzim-criacao`): o GPT escreve o texto de cada slide, o Gemini (`gerar_imagem`) faz a imagem de apoio sem texto e o painel monta a arte (`montar_arte`); `anexar_arte` manda para aprovação.
+   - **Claude** (tarefa agendada 2x por dia): os posts com telas reais do sistema e os reels.
 3. **Revisão** (Hermes, toda noite, skill `deliveryzim-revisor`): confere promessas, legenda e regras, corrige texto e deixa "Revisado: ..." na observação.
 4. **Aprovação** (Vitor, no painel): aprova ou pede ajuste com o motivo (obrigatório). O post fica "Ajuste pedido".
 5. **Ajustes** (Hermes, de 2 em 2 horas, skill `deliveryzim-ajustes`): texto ou horário com `editar_post` (volta para aprovação); arte com `pedir_nova_arte` (o Claude refaz na próxima rodada). Avisa no WhatsApp.

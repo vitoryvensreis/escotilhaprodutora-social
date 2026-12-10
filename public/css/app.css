@@ -512,3 +512,12 @@ td.col-legenda { white-space: normal; min-width: 220px; }
 .alerta--auto { background: #eef9e0; border: 2px solid var(--carvao); color: var(--texto); }
 .form-auto { display: grid; gap: 12px; justify-items: start; }
 .form-auto select { width: auto; }
+
+/* Logo das artes (Configurações) */
+.logo-artes { margin-top: 10px; }
+.logo-artes__previa { display: grid; place-items: center; width: 160px; height: 64px; border-radius: var(--raio-p); padding: 8px; font-size: 13px; }
+.logo-artes__previa img { max-width: 100%; max-height: 100%; }
+.logo-artes__previa--clara { background: #1d100d; color: #FFF3E6; }
+.logo-artes__previa--escura { background: #FFF3E6; color: #1d100d; border: 1.5px solid var(--linha); }
+.logo-artes__status { flex-basis: 100%; margin: 0; }
+.logo-artes__status:empty { display: none; }

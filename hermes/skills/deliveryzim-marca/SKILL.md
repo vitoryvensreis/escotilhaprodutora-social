@@ -51,15 +51,15 @@ Limites do Instagram: até 2.200 caracteres e 30 hashtags.
 - Arte 1080x1350 (4:5). Cores: laranja #FF5825 dominante, fundo escuro quente #1d100d, creme #FFF3E6.
 - Títulos grossos em caixa alta, uma parte destacada em laranja. Rodapé: "CLICA NO LINK DA BIO E SAIBA MAIS".
 - Telas do sistema sempre reais, nunca inventadas. Sem fotos de banco de imagem.
-- A arte é montada pelo Claude com os modelos da marca e a logo oficial (nunca redesenhada). O Gemini só gera imagens de apoio sem texto e sem logo (comida, ambiente, pessoas), quando o briefing pedir.
+- A arte é montada no canvas do painel (`montar_arte`) com os modelos da marca e a logo oficial (nunca redesenhada): pela skill `deliveryzim-criacao` do Hermes, ou pelo Claude quando o post mostra telas reais do sistema ou é reels. O Gemini só gera imagens de apoio sem texto e sem logo (comida, ambiente, pessoas), quando o briefing pedir.
 - Carrossel contínuo: a cor do fundo muda de um slide para o outro (escuro, creme, laranja...), elementos atravessam a divisa, texto alinhado à esquerda, à direita ou centralizado, alternando.
 
 ## Fluxo dos agentes no painel
 1. Pauta (sexta): o redator cria cada post com `criar_pauta` (legenda pronta + briefing da arte). Status "Esperando arte".
-2. Arte: o Claude produz e usa `anexar_arte`. O post vai para "Aguardando aprovação".
+2. Arte: a skill `deliveryzim-criacao` (ou o Claude, com telas reais e reels) monta e usa `anexar_arte`. O post vai para "Aguardando aprovação".
 3. Revisão: o revisor confere texto e regras antes do Vitor ver.
 4. Vitor aprova ou pede ajuste com o motivo (status "Ajuste pedido", campo `motivo_ajuste`).
-5. Ajuste: legenda ou horário, corrija com `editar_post` (volta para aprovação); arte, reescreva o briefing com `pedir_nova_arte` (o Claude refaz).
+5. Ajuste: legenda ou horário, corrija com `editar_post` (volta para aprovação); arte, reescreva o briefing com `pedir_nova_arte` (a criação do Hermes ou o Claude refaz).
 Ninguém além do Vitor aprova ou publica.
 
 ## Temas já usados (não repetir o mesmo ângulo em menos de 6 semanas)
