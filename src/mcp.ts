@@ -13,6 +13,7 @@ import { ErroRegra } from './servico.ts';
 import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
 
+const VERSAO = '0.5.1';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Ferramenta = {
@@ -418,11 +419,15 @@ export class ServidorMcp {
       },
       {
         name: 'status_servico',
-        description: 'Situação do serviço: token da Meta e contagem de posts por status.',
+        description: 'Situação do serviço: versão e commit publicados, token da Meta e contagem de posts por status.',
         inputSchema: { type: 'object', properties: {} },
         executar: async () => {
           const contagem = this.banco.db.prepare('SELECT status, COUNT(*) AS total FROM posts GROUP BY status').all();
           return {
+            versao: VERSAO,
+            commit: process.env.GIT_COMMIT || 'desconhecido',
+            motor_arte: Boolean(this.motor),
+            logo_artes_enviada: Boolean(this.banco.getConfig('marca_logo_clara') || this.banco.getConfig('marca_logo_escura')),
             token_status: this.banco.getConfig('token_status') ?? 'ainda não conferido',
             token_conferido_em: this.banco.getConfig('token_conferido_em'),
             token_erro: this.banco.getConfig('token_erro'),
@@ -463,7 +468,7 @@ export class ServidorMcp {
         return ok({
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'escotilhaprodutora-social', version: '0.5.0' },
+          serverInfo: { name: 'escotilhaprodutora-social', version: VERSAO },
           instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo com arte pronta: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. Fluxo dos agentes: criar_pauta (legenda + briefing, sem arte) -> quem faz a arte usa anexar_arte -> o Vitor aprova ou pede ajuste (status ajuste com motivo_ajuste) -> corrigir com editar_post (texto) ou pedir_nova_arte (arte). O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
         });
       }

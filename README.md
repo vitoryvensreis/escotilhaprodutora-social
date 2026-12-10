@@ -102,7 +102,28 @@ npm test                    # testes de ponta a ponta (não chamam a Meta de ver
      }
    }
    ```
-4. Atualizar depois: `git pull && docker compose up -d --build`.
+4. Atualizar depois: `git pull && GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build` (ou deixe o deploy automático abaixo cuidar disso).
+
+### Deploy automático (GitHub main -> VPS)
+Um timer do systemd roda `scripts/deploy-automatico.sh` a cada 5 minutos, como root. Ele só age quando há commit novo na `main`:
+
+1. Avança o código. Se a VPS tiver alguma mudança local, ele para e avisa.
+2. Reconstrói o container gravando o commit, que aparece em `status_servico` para confirmar o deploy.
+3. Confere o `/health`. Se falhar, volta para o commit anterior, avisa e não tenta de novo o mesmo commit.
+4. Se `hermes/skills/` mudou, copia as skills para o Hermes e reinicia o gateway dele.
+
+Os avisos de publicado, falhou ou voltou vão para o WhatsApp do dono, pelo WAHA do `.env`. O registro fica em `/var/log/social-deploy.log`.
+
+Instalar uma vez (como root, na VPS):
+```bash
+cd /opt/escotilhaprodutora-social && git pull --ff-only
+GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
+cp -r hermes/skills/* /home/hermes/.hermes/skills/ && chown -R hermes:hermes /home/hermes/.hermes/skills && su - hermes -c 'hermes gateway restart'
+cp scripts/systemd/social-deploy.service scripts/systemd/social-deploy.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now social-deploy.timer
+systemctl list-timers social-deploy.timer
+```
+Atenção: com o timer ligado, tudo o que entra na `main` vai para o ar em até 5 minutos.
 
 O link `BASE_URL/midia/...` precisa abrir de fora (a Meta baixa as imagens por ele). Se o Cloudflare tiver alguma regra de bloqueio de bots, libere o caminho `/midia/`.
 

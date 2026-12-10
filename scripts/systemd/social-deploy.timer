@@ -1,0 +1,11 @@
+[Unit]
+Description=Confere a cada 5 minutos se há commit novo na main do Social
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

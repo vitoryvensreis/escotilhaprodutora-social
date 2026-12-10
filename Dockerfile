@@ -15,6 +15,10 @@ COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
 
+# Commit publicado (o deploy automático passa; aparece em status_servico para conferir o deploy).
+ARG GIT_COMMIT=desconhecido
+ENV GIT_COMMIT=$GIT_COMMIT
+
 # Usuário próprio (uid 10001): não coincide com o primeiro usuário da VPS (uid 1000),
 # então outros programas do servidor (ex.: o Hermes) não leem o banco nem mexem no processo.
 RUN groupadd -g 10001 social && useradd -u 10001 -g social -M -s /usr/sbin/nologin social \

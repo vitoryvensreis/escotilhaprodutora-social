@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy automático do Social @deliveryzim (GitHub main -> container)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/escotilhaprodutora-social/scripts/deploy-automatico.sh
+StandardOutput=append:/var/log/social-deploy.log
+StandardError=append:/var/log/social-deploy.log
+TimeoutStartSec=20min
