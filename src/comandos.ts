@@ -43,7 +43,8 @@ export class ComandosWhatsapp {
   }
 
   linha(p: PostCompleto): string {
-    const titulo = String(p.legenda ?? '').split('\n')[0].trim().slice(0, 60) || p.tipo;
+    const primeira = String(p.legenda ?? '').split('\n')[0].trim();
+    const titulo = (primeira.length > 90 ? `${primeira.slice(0, 90).replace(/\s+\S*$/, '')}...` : primeira) || p.tipo;
     return `#${p.id} ${formatarDataLocal(p.agendado_para, this.fuso)} (${p.tipo}): ${titulo}`;
   }
 
@@ -78,7 +79,7 @@ export class ComandosWhatsapp {
     return [ok.length ? `Cancelado: ${ok.map((i) => `#${i}`).join(', ')}.` : '', falhas.length ? `Não cancelado: ${falhas.join(' | ')}` : ''].filter(Boolean).join('\n');
   }
 
-  // Manda as imagens do post (WAHA Plus) ou, sem isso, os links de cada slide.
+  // Manda as imagens do post pelo WAHA ou, se ele recusar, os links de cada slide.
   async ver(id: number, rodape = true): Promise<string> {
     let p: PostCompleto;
     try { p = this.servico.obter(id); } catch { return `Não achei o post #${id}.`; }

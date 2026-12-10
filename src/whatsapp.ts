@@ -97,7 +97,7 @@ export class Avisos {
     return this.enviar(texto, 'whatsapp', true);
   }
 
-  // Imagem com legenda (WAHA Plus). Na versão grátis do WAHA não existe: devolve false e quem chamou manda o link.
+  // Imagem com legenda pelo WAHA. Se ele recusar, devolve false e quem chamou manda o link.
   async enviarImagem(url: string, legenda: string): Promise<boolean> {
     if (!this.configurado) return false;
     try {

@@ -225,7 +225,7 @@ Em Configurações > Conversa pelo WhatsApp, o botão "Ligar conversa" adiciona 
 - Quem executa as ações é o painel, e só com ids que estão na fila. Aprovar mais de 3 posts de uma vez e cancelar pedem confirmação.
 - O resultado na resposta é escrito pelo painel, não pelo Gemini.
 - Sem Gemini, ou se ele falhar, valem comandos simples: `fila`, `ver 12`, `aprovar 12`, `ajuste 12 ...`, `cancelar 12`.
-- "Ver" manda as imagens quando o WAHA é Plus. No WAHA grátis, manda o link de cada slide.
+- "Ver" manda as imagens de cada slide pelo WAHA (`/api/sendImage`). Se o WAHA recusar a imagem, manda o link de cada slide.
 
 ## Avisos no WhatsApp
 
