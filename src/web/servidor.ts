@@ -11,6 +11,8 @@ import { lerConfigAuto, salvarConfigAuto } from '../autonomo.ts';
 import type { Servico, PostCompleto } from '../servico.ts';
 import type { ServidorMcp } from '../mcp.ts';
 import type { MotorArte } from '../arte.ts';
+import type { Avisos } from '../whatsapp.ts';
+import type { ConversaWhatsapp } from '../conversa.ts';
 import type { Rotinas } from '../rotinas.ts';
 import { ErroRegra } from '../servico.ts';
 import { ErroDrive, importarDoDrive, type Drive } from '../drive.ts';
@@ -27,7 +29,7 @@ const TIPOS_MIME: Record<string, string> = {
 const SESSAO_DIAS = 30;
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive; motor?: MotorArte | null };
+type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive; motor?: MotorArte | null; avisos?: Avisos | null; conversa?: ConversaWhatsapp | null };
 
 class ErroHttp extends Error {
   status: number;
@@ -117,6 +119,10 @@ function somarDias(s: string, n: number): string { const d = dataUtc(s); d.setUT
 export function criarServidor(d: Deps): Server {
   const { config, banco, servico, mcp, midias, rotinas, drive } = d;
   const tentativasLogin = new Map<string, { n: number; ate: number }>();
+  // Mensagens do dono pelo WhatsApp: o WAHA chama este endereço (o segredo no caminho funciona como senha).
+  const segredoWebhook = assinar('whatsapp-webhook', config.segredoSessao).slice(0, 32);
+  const urlWebhook = `${config.baseUrl}/whatsapp/webhook/${segredoWebhook}`;
+  let filaWhatsapp: Promise<unknown> = Promise.resolve();
   const seguro = () => config.baseUrl.startsWith('https://');
 
   const criarSessao = (): string => {
@@ -219,6 +225,28 @@ export function criarServidor(d: Deps): Server {
 
     // ----- rotas públicas -----
     if (caminho === '/health') { json(res, 200, { ok: true }); return; }
+
+    if (caminho.startsWith('/whatsapp/webhook/') && metodo === 'POST') {
+      const ok = iguaisSeguro(caminho.slice('/whatsapp/webhook/'.length), segredoWebhook);
+      let evento: any = null;
+      try { evento = JSON.parse((await lerCorpo(req, 2 * 1024 * 1024)).toString('utf8')); } catch { /* ignora */ }
+      // Responde logo (o WAHA não espera); quem não é o dono não recebe nada.
+      json(res, ok ? 200 : 404, ok ? { ok: true } : { erro: 'não encontrado' });
+      if (!ok || !d.conversa || !d.avisos || evento?.event !== 'message') return;
+      const pl = evento.payload ?? {};
+      if (pl.fromMe || !pl.from || typeof pl.body !== 'string' || (evento.session && evento.session !== config.wahaSessao)) return;
+      // Um comando por vez, na ordem em que chegaram; o mesmo id não é tratado duas vezes.
+      filaWhatsapp = filaWhatsapp.then(async () => {
+        let vistos: string[] = [];
+        try { vistos = JSON.parse(banco.getConfig('wa_vistos') ?? '[]'); } catch { vistos = []; }
+        if (pl.id && vistos.includes(String(pl.id))) return;
+        if (!(await d.avisos!.ehDono(String(pl.from)))) return;
+        if (pl.id) banco.setConfig('wa_vistos', JSON.stringify([...vistos, String(pl.id)].slice(-200)));
+        const resposta = await d.conversa!.responder(pl.body);
+        if (resposta) await d.avisos!.responder(resposta);
+      }).catch((e) => banco.log('sistema', 'falha_comando_whatsapp', null, { msg: (e as Error).message }));
+      return;
+    }
 
     if (caminho.startsWith('/midia/') && (metodo === 'GET' || metodo === 'HEAD')) {
       const arquivo = caminho.slice('/midia/'.length);
@@ -348,6 +376,23 @@ export function criarServidor(d: Deps): Server {
         json(res, 200, { id: m.id, tipo: m.tipo, url: midias.urlPublica(m.arquivo), miniatura: m.tipo === 'imagem' ? midias.urlMiniatura(banco.midia(m.id)!) : null, largura: m.largura, altura: m.altura });
       } catch (e) {
         json(res, 422, { erro: (e as Error).message });
+      }
+      return;
+    }
+
+    // ----- aprovação pelo WhatsApp: liga ou desliga o webhook na sessão do WAHA -----
+    if (caminho === '/acoes/whatsapp-comandos' && metodo === 'POST') {
+      conferirOrigem(req);
+      const f = new URLSearchParams((await lerCorpo(req, 10_000)).toString('utf8'));
+      if (!iguaisSeguro(f.get('csrf') ?? '', csrf)) throw new ErroHttp(403, 'Sessão expirada. Recarregue a página.');
+      const ligar = f.get('ligar') === '1';
+      try {
+        if (!d.avisos) throw new Error('WhatsApp não configurado.');
+        await d.avisos.definirWebhook(urlWebhook, ligar);
+        if (ligar) await d.avisos.responder('Pronto: agora você aprova pelo WhatsApp. Mande "ajuda" para ver os comandos.');
+        redirecionar(res, comMensagem('/configuracoes#whatsapp', 'aviso', ligar ? 'Aprovação pelo WhatsApp ligada. Mandei uma mensagem de teste para o seu número.' : 'Aprovação pelo WhatsApp desligada.'));
+      } catch (e) {
+        redirecionar(res, comMensagem('/configuracoes#whatsapp', 'erro', `Não consegui ${ligar ? 'ligar' : 'desligar'}: ${(e as Error).message}`));
       }
       return;
     }
@@ -647,6 +692,7 @@ export function criarServidor(d: Deps): Server {
         baseUrl: config.baseUrl, fuso: config.fuso,
         horarios: horariosAtivos(banco, config.horariosPadrao), analise: analisarHorarios(banco, config.fuso, config.horariosPadrao), auto: lerConfigAuto(banco),
         logos: { clara: Boolean(banco.getConfig('marca_logo_clara')), escura: Boolean(banco.getConfig('marca_logo_escura')) },
+        whatsapp: d.avisos?.configurado ? await d.avisos.situacaoWebhook(urlWebhook) : null,
       }));
       return;
     }

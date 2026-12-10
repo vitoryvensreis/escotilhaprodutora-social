@@ -29,6 +29,7 @@ export type Config = {
   avisoWhatsapp: string | null;
   geminiApiKey: string | null;
   geminiModeloImagem: string;
+  geminiModeloTexto: string;
   geminiLimiteDia: number;
 };
 
@@ -58,6 +59,7 @@ export function carregarConfig(): Config {
     avisoWhatsapp: (process.env.AVISO_WHATSAPP || '').replace(/\D/g, '') || null,
     geminiApiKey: process.env.GEMINI_API_KEY || null,
     geminiModeloImagem: process.env.GEMINI_MODELO_IMAGEM || 'gemini-3.1-flash-image',
+    geminiModeloTexto: process.env.GEMINI_MODELO_TEXTO || 'gemini-flash-latest',
     geminiLimiteDia: Number(process.env.GEMINI_LIMITE_DIA || 30),
   };
 }

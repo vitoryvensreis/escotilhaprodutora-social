@@ -6,14 +6,14 @@ import type { Origem } from './db.ts';
 import type { Servico } from './servico.ts';
 import type { Midias } from './midias.ts';
 import type { ImagensGemini } from './gemini.ts';
-import type { MotorArte, PedidoArte } from './arte.ts';
+import { montarArte, type MotorArte } from './arte.ts';
 import { analisarHorarios, definirHorarios, formatarHorario, horariosAtivos } from './horarios.ts';
 import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
 import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
 
-const VERSAO = '0.5.1';
+const VERSAO = '0.6.0';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Ferramenta = {
@@ -246,24 +246,9 @@ export class ServidorMcp {
         },
         executar: async (a, origem) => {
           if (!this.motor) throw new ErroRegra('Motor de arte indisponível neste servidor.');
-          const pedido: PedidoArte = { formato: a.formato === 'story' ? 'story' : 'feed', slides: Array.isArray(a.slides) ? a.slides : [] };
           const postId = a.post_id ? Number(a.post_id) : null;
-          if (postId && !this.banco.post(postId)) throw new ErroRegra(`Post #${postId} não encontrado.`);
-          const existe = (id: number) => this.banco.midia(id)?.tipo === 'imagem';
-          const erros = this.motor.conferir(pedido, existe);
-          if (erros.length) throw new ErroRegra(`Arte recusada: ${erros.map((p) => `${p.slide ? `slide ${p.slide}, ` : ''}${p.campo}: ${p.mensagem}`).join(' | ')}`);
-          const r = await this.motor.desenhar(pedido, async (id) => this.midias.lerImagem(this.banco.midia(id)!));
-          if (r.problemas.length) throw new ErroRegra(`Arte recusada: ${r.problemas.map((p) => `slide ${p.slide}, ${p.campo}: ${p.mensagem}`).join(' | ')}`);
-          const ids: number[] = [];
-          const previas: string[] = [];
-          for (let i = 0; i < r.slides.length; i++) {
-            const m = await this.midias.salvar(r.slides[i].png, { finalidade: pedido.formato === 'story' ? 'story' : 'feed', nomeOriginal: `arte${postId ? ` post ${postId}` : ''} slide ${i + 1}` });
-            ids.push(m.id);
-            previas.push(this.midias.urlPublica(m.arquivo));
-          }
-          const arteId = this.banco.criarArte({ post_id: postId, formato: pedido.formato!, pedido, midia_ids: ids, criado_por: origem });
-          this.banco.log(origem, 'montar_arte', postId, { arte_id: arteId, slides: ids.length });
-          return { arte_id: arteId, midia_ids: ids, previas, avisos: r.avisos, proximo_passo: postId ? `Confira as prévias e use anexar_arte com id ${postId} e estes midia_ids.` : 'Confira as prévias e use anexar_arte (ou criar_post) com estes midia_ids.' };
+          const r = await montarArte(this.motor, this.banco, this.midias, { formato: a.formato, slides: a.slides }, postId, origem);
+          return { arte_id: r.arteId, midia_ids: r.ids, previas: r.previas, avisos: r.avisos, proximo_passo: postId ? `Confira as prévias e use anexar_arte com id ${postId} e estes midia_ids.` : 'Confira as prévias e use anexar_arte (ou criar_post) com estes midia_ids.' };
         },
       },
       {

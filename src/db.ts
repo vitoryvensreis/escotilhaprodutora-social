@@ -6,7 +6,7 @@ import { agoraIso } from './util.ts';
 
 export type StatusPost = 'aguardando_arte' | 'ajuste' | 'rascunho' | 'aguardando_aprovacao' | 'aprovado' | 'publicando' | 'publicado' | 'erro' | 'cancelado';
 export type TipoPost = 'imagem' | 'carrossel' | 'reels' | 'story';
-export type Origem = 'painel' | 'claude' | 'hermes' | 'mcp' | 'sistema';
+export type Origem = 'painel' | 'claude' | 'hermes' | 'mcp' | 'sistema' | 'whatsapp';
 
 export type Post = {
   id: number;

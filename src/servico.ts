@@ -171,8 +171,8 @@ export class Servico {
     return this.obter(id);
   }
 
-  // Só o painel aprova.
-  aprovar(id: number, quem: 'painel' | 'automatico' = 'painel'): PostCompleto {
+  // Só o dono aprova: pelo painel ou pelo WhatsApp dele (ou a rotina do modo automático que ele ligou).
+  aprovar(id: number, quem: 'painel' | 'automatico' | 'whatsapp' = 'painel'): PostCompleto {
     const p = this.obter(id);
     if (!['rascunho', 'aguardando_aprovacao', 'erro', 'ajuste'].includes(p.status)) throw new ErroRegra(p.status === 'aguardando_arte' ? 'Este post ainda está esperando a arte.' : `Post com status "${p.status}" não pode ser aprovado.`);
     if (!p.agendado_para) throw new ErroRegra('Defina a data e hora antes de aprovar.');
@@ -182,18 +182,18 @@ export class Servico {
     }
     if (new Date(p.agendado_para).getTime() < Date.now() - 60_000) throw new ErroRegra('A data e hora do post já passou. Escolha outro horário.');
     this.banco.atualizarPost(id, { status: 'aprovado', erro: null, tentativas: 0 });
-    this.banco.log(quem === 'automatico' ? 'sistema' : 'painel', quem === 'automatico' ? 'aprovar_automatico' : 'aprovar', id);
+    this.banco.log(quem === 'automatico' ? 'sistema' : quem, quem === 'automatico' ? 'aprovar_automatico' : 'aprovar', id);
     return this.obter(id);
   }
 
   // Pedido de ajuste do Vitor: o motivo fica guardado à parte (o agente lê e corrige).
-  devolver(id: number, motivo: string): PostCompleto {
+  devolver(id: number, motivo: string, quem: 'painel' | 'whatsapp' = 'painel'): PostCompleto {
     const p = this.obter(id);
     if (!['aguardando_aprovacao', 'aprovado'].includes(p.status)) throw new ErroRegra('Só posts aguardando ou aprovados podem voltar para ajuste.');
     const texto = motivo.trim();
     if (!texto) throw new ErroRegra('Escreva o que precisa ajustar, para o agente saber o que corrigir.');
     this.banco.atualizarPost(id, { status: 'ajuste', motivo_ajuste: texto.slice(0, 1000), ajustes: (p.ajustes ?? 0) + 1 });
-    this.banco.log('painel', 'devolver', id, { motivo: texto });
+    this.banco.log(quem, 'devolver', id, { motivo: texto });
     return this.obter(id);
   }
 

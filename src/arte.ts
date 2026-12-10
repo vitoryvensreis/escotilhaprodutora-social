@@ -3,7 +3,9 @@
 // O texto é desenhado pelo Pango (via sharp) com as fontes de public/fonts: quebra de linha,
 // tamanho que cabe na caixa e conferência de corte são feitos aqui, antes de qualquer mídia ser salva.
 import { join } from 'node:path';
-import type { Banco } from './db.ts';
+import type { Banco, Origem } from './db.ts';
+import type { Midias } from './midias.ts';
+import { ErroRegra } from './servico.ts';
 
 export type Fundo = 'escuro' | 'creme' | 'laranja';
 export type Modelo = 'capa' | 'texto' | 'imagem' | 'lista' | 'final';
@@ -349,4 +351,24 @@ export function corDeConexao(a: Fundo, b: Fundo): string {
 async function recorteArredondado(sharp: Sharp, img: Buffer, w: number, h: number, raio: number): Promise<Buffer> {
   const mascara = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" rx="${raio}" fill="#fff"/></svg>`);
   return sharp(img).rotate().resize({ width: w, height: h, fit: 'cover' }).composite([{ input: mascara, blend: 'dest-in' }]).png().toBuffer();
+}
+
+// Confere, desenha e salva as mídias (nada é salvo se houver problema). Usado pelo MCP e pelo editor do painel.
+export async function montarArte(motor: MotorArte, banco: Banco, midias: Midias, pedido: PedidoArte, postId: number | null, origem: Origem): Promise<{ arteId: number; ids: number[]; previas: string[]; avisos: string[] }> {
+  const p: PedidoArte = { formato: pedido.formato === 'story' ? 'story' : 'feed', slides: Array.isArray(pedido.slides) ? pedido.slides : [] };
+  if (postId && !banco.post(postId)) throw new ErroRegra(`Post #${postId} não encontrado.`);
+  const erros = motor.conferir(p, (id) => banco.midia(id)?.tipo === 'imagem');
+  if (erros.length) throw new ErroRegra(`Arte recusada: ${erros.map((x) => `${x.slide ? `slide ${x.slide}, ` : ''}${x.campo}: ${x.mensagem}`).join(' | ')}`);
+  const r = await motor.desenhar(p, async (id) => midias.lerImagem(banco.midia(id)!));
+  if (r.problemas.length) throw new ErroRegra(`Arte recusada: ${r.problemas.map((x) => `slide ${x.slide}, ${x.campo}: ${x.mensagem}`).join(' | ')}`);
+  const ids: number[] = [];
+  const previas: string[] = [];
+  for (let i = 0; i < r.slides.length; i++) {
+    const m = await midias.salvar(r.slides[i].png, { finalidade: p.formato === 'story' ? 'story' : 'feed', nomeOriginal: `arte${postId ? ` post ${postId}` : ''} slide ${i + 1}` });
+    ids.push(m.id);
+    previas.push(midias.urlPublica(m.arquivo));
+  }
+  const arteId = banco.criarArte({ post_id: postId, formato: p.formato!, pedido: p, midia_ids: ids, criado_por: origem });
+  banco.log(origem, 'montar_arte', postId, { arte_id: arteId, slides: ids.length });
+  return { arteId, ids, previas, avisos: r.avisos };
 }

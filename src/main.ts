@@ -13,6 +13,8 @@ import { Avisos } from './whatsapp.ts';
 import { recalcularSemanal } from './horarios.ts';
 import { ImagensGemini } from './gemini.ts';
 import { MotorArte } from './arte.ts';
+import { ComandosWhatsapp } from './comandos.ts';
+import { ConversaWhatsapp } from './conversa.ts';
 import { join } from 'node:path';
 import { aprovarAutomatico, conferirAgenda, textoAviso } from './autonomo.ts';
 import { partesNoFuso } from './util.ts';
@@ -31,7 +33,9 @@ const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: 
 const imagens = new ImagensGemini(banco, { apiKey: config.geminiApiKey, modelo: config.geminiModeloImagem, limiteDia: config.geminiLimiteDia });
 const motor = new MotorArte(banco, join(import.meta.dirname, '..', 'public'));
 const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos, imagens, motor);
-const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive, motor });
+const comandos = new ComandosWhatsapp(banco, servico, avisos, config.fuso, config.baseUrl);
+const conversa = new ConversaWhatsapp(banco, servico, comandos, config.fuso, { apiKey: config.geminiApiKey, modelo: config.geminiModeloTexto });
+const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive, motor, avisos, conversa });
 
 // Arquivos novos vão direto para o Drive (nada é gravado na VPS). Se o Drive falhar na hora, o arquivo
 // fica na VPS e a cada 10 min tenta subir de novo; depois da cópia confirmada, sai da VPS.

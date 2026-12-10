@@ -19,7 +19,7 @@ export const ROTULO_STATUS: Record<StatusPost, string> = {
 };
 const ROTULO_TIPO: Record<string, string> = { imagem: 'Post', carrossel: 'Carrossel', reels: 'Reels', story: 'Stories' };
 const ICONE_TIPO: Record<string, string> = { imagem: 'imagem', carrossel: 'carrossel', reels: 'reels', story: 'story' };
-const ROTULO_ORIGEM: Record<string, string> = { painel: 'Você', claude: 'Claude', hermes: 'Hermes', mcp: 'IA', sistema: 'Sistema' };
+const ROTULO_ORIGEM: Record<string, string> = { painel: 'Você', claude: 'Claude', hermes: 'Hermes', mcp: 'IA', sistema: 'Sistema', whatsapp: 'Você (WhatsApp)' };
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const DIAS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -599,6 +599,7 @@ export function paginaConfiguracoes(op: {
   baseUrl: string; fuso: string;
   horarios: { horarios: string[]; definicao: Definicao | null }; analise: Analise; auto: ConfigAuto;
   logos?: { clara: boolean; escura: boolean };
+  whatsapp?: { ligado: boolean; erro?: string } | null;
 }): string {
   const d = op.drive;
   const blocoDrive = !d.configurado ? `
@@ -635,7 +636,7 @@ export function paginaConfiguracoes(op: {
         <h2>${icone('robo')} Conexão com IA (MCP)</h2>
         <p>Claude: <code>${e(op.baseUrl)}/mcp/SUA_CHAVE?origem=claude</code></p>
         <p>Hermes: <code>${e(op.baseUrl)}/mcp?origem=hermes</code> com o cabeçalho <code>Authorization: Bearer SUA_CHAVE</code></p>
-        <p class="discreto">A chave fica no <code>.env</code> do servidor (MCP_TOKEN). Nenhuma ferramenta da IA aprova ou publica.</p>
+        <p class="discreto">A chave fica no <code>.env</code> do servidor (MCP_TOKEN). Nenhuma ferramenta da IA aprova ou publica: aprovação só sua, aqui ou pela conversa no WhatsApp.</p>
       </section>
       <section class="painel-bloco" id="automatico">
         <h2>${icone('robo')} Modo automático</h2>
@@ -649,6 +650,15 @@ export function paginaConfiguracoes(op: {
           </label>
           <button class="botao botao--principal">${icone('check')}Salvar</button>
         </form>
+      </section>
+      <section class="painel-bloco" id="whatsapp">
+        <h2>${icone('comentario')} Conversa pelo WhatsApp</h2>
+        ${!op.whatsapp
+          ? '<p>Para conversar com o painel pelo WhatsApp, preencha <code>WAHA_URL</code>, <code>WAHA_API_KEY</code>, <code>WAHA_SESSAO</code> e <code>AVISO_WHATSAPP</code> no <code>.env</code>.</p>'
+          : `<p class="estado ${op.whatsapp.ligado ? 'estado--ok' : op.whatsapp.erro ? 'estado--erro' : ''}">${icone(op.whatsapp.ligado ? 'check' : op.whatsapp.erro ? 'alerta' : 'relogio')}<span>${op.whatsapp.ligado ? 'Ligada: o painel entende o que você escreve no WhatsApp' : op.whatsapp.erro ? `Não consegui falar com o WAHA: ${e(op.whatsapp.erro)}` : 'Desligada'}</span></p>
+        <p>Escreva do seu jeito, sem comandos: "o que tem pra aprovar?", "me mostra o de sexta", "pode aprovar esse", "no de segunda troca o título da capa por ...". O painel responde só ao seu número e só sobre o Instagram do Deliveryzim. Aprovar mais de 3 posts de uma vez e cancelar pedem confirmação.</p>
+        <p class="discreto">Ligar ou desligar reinicia a sessão do WhatsApp no WAHA por alguns segundos.</p>
+        <form method="post" action="/acoes/whatsapp-comandos">${csrfInput(op.csrf)}<input type="hidden" name="ligar" value="${op.whatsapp.ligado ? '0' : '1'}"><button class="botao ${op.whatsapp.ligado ? '' : 'botao--principal'}">${icone(op.whatsapp.ligado ? 'x' : 'check')}${op.whatsapp.ligado ? 'Desligar conversa' : 'Ligar conversa'}</button></form>`}
       </section>
       <section class="painel-bloco" id="logo-artes">
         <h2>${icone('upload')} Logo das artes</h2>

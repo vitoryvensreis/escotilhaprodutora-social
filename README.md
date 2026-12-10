@@ -216,6 +216,17 @@ O banco é copiado todo dia para `data/backup/` (últimos 14 dias). As mídias f
 
 `public/fonts/`: DM Sans (licença OFL, arquivo junto) e Novecento UltraBold, a mesma fonte da home. A licença da Novecento é a mesma pendência registrada no plano da home: confirmar o uso na web.
 
+## Conversa pelo WhatsApp (aprovação sem comandos)
+
+Em Configurações > Conversa pelo WhatsApp, o botão "Ligar conversa" adiciona o webhook do painel na sessão do WAHA, mantendo os webhooks de outros sistemas. O endereço é `BASE_URL/whatsapp/webhook/<segredo>`, e o segredo sai do `SEGREDO_SESSAO`.
+
+- Só as mensagens do `AVISO_WHATSAPP` são atendidas. Contas que chegam como `@lid` são conferidas pelo WAHA. Qualquer outro número é ignorado em silêncio.
+- O Gemini (`GEMINI_MODELO_TEXTO`, padrão `gemini-flash-latest`) entende a mensagem com a fila e o histórico da conversa e responde em linguagem natural. Ele só indica as ações: aprovar, ajuste, cancelar, ver e confirmar.
+- Quem executa as ações é o painel, e só com ids que estão na fila. Aprovar mais de 3 posts de uma vez e cancelar pedem confirmação.
+- O resultado na resposta é escrito pelo painel, não pelo Gemini.
+- Sem Gemini, ou se ele falhar, valem comandos simples: `fila`, `ver 12`, `aprovar 12`, `ajuste 12 ...`, `cancelar 12`.
+- "Ver" manda as imagens quando o WAHA é Plus. No WAHA grátis, manda o link de cada slide.
+
 ## Avisos no WhatsApp
 
 Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o serviço avisa no WhatsApp do dono quando um post falha ou o token da Meta para de funcionar. A ferramenta MCP `avisar_whatsapp` manda mensagens só para esse número (limite de 30 por dia); o Hermes usa para o relatório e a pauta.
@@ -225,10 +236,15 @@ Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o se
 ### Fluxo dos agentes
 1. **Pauta** (Hermes, sexta 19h, skill `deliveryzim-pauta`): pesquisa, escolhe temas pelas métricas e cria cada post com `criar_pauta` (legenda + briefing). Status "Esperando arte".
 2. **Arte**:
-   - **Hermes** (skill `deliveryzim-criacao`): o GPT escreve o texto de cada slide, o Gemini (`gerar_imagem`) faz a imagem de apoio sem texto e o painel monta a arte (`montar_arte`); `anexar_arte` manda para aprovação.
+   - **Hermes** (skill `deliveryzim-criacao`):
+     - O GPT escreve o texto de cada slide.
+     - A arte é montada no **Canva**, conectado ao Hermes, a partir dos modelos da marca (`Modelo Deliveryzim - Carrossel`, `- Post` e `- Stories`). Depois é exportada em PNG e anexada ao post.
+     - O link do design fica na observação do post, para o Vitor editar no Canva e pedir a atualização.
+     - O Gemini (`gerar_imagem`) faz só a imagem de apoio.
+     - Sem Canva ou sem modelo, ele usa o canvas do painel (`montar_arte`).
    - **Claude** (tarefa agendada 2x por dia): os posts com telas reais do sistema e os reels.
 3. **Revisão** (Hermes, toda noite, skill `deliveryzim-revisor`): confere promessas, legenda e regras, corrige texto e deixa "Revisado: ..." na observação.
-4. **Aprovação** (Vitor, no painel): aprova ou pede ajuste com o motivo (obrigatório). O post fica "Ajuste pedido".
+4. **Aprovação** (Vitor): no painel ou conversando pelo WhatsApp. Ele aprova ou pede ajuste com o motivo, e o post fica "Ajuste pedido".
 5. **Ajustes** (Hermes, de 2 em 2 horas, skill `deliveryzim-ajustes`): texto ou horário com `editar_post` (volta para aprovação); arte com `pedir_nova_arte` (o Claude refaz na próxima rodada). Avisa no WhatsApp.
 
 Nenhum agente aprova ou publica.

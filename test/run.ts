@@ -879,6 +879,110 @@ await caso('whatsapp: avisos vão só para o número fixo, pelo WAHA', async () 
   waha.close();
 });
 
+await caso('whatsapp: conversa só com o dono, entende pelo Gemini e o painel executa', async () => {
+  const enviados: any[] = [];
+  let sessaoCfg: any = { webhooks: [{ url: 'https://outro.sistema/webhook', events: ['message'] }] };
+  const waha = createServer(async (req, res) => {
+    let corpo = ''; for await (const c of req) corpo += c;
+    const u = new URL(req.url!, 'http://x');
+    const env = (st: number, d: unknown) => { res.writeHead(st, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(d)); };
+    if (u.pathname === '/api/contacts/check-exists') return env(200, { numberExists: true, chatId: '558599990000@c.us' });
+    if (u.pathname === '/api/sessions/dz' && req.method === 'GET') return env(200, { name: 'dz', status: 'WORKING', config: sessaoCfg });
+    if (u.pathname === '/api/sessions/dz' && req.method === 'PUT') { sessaoCfg = JSON.parse(corpo).config; return env(200, {}); }
+    if (u.pathname.startsWith('/api/dz/lids/')) return env(200, decodeURIComponent(u.pathname.split('/').pop()!) === '111@lid' ? { lid: '111@lid', pn: '558599990000@c.us' } : { lid: 'x', pn: null });
+    if (u.pathname === '/api/sendImage') return env(422, { erro: 'só no Plus' });
+    enviados.push(JSON.parse(corpo)); env(201, { id: 'x' });
+  });
+  await new Promise<void>((r) => waha.listen(0, '127.0.0.1', () => r()));
+  const pedidosGemini: any[] = [];
+  let respostaGemini: (msg: string) => any = () => ({ resposta: 'Oi!', acoes: [] });
+  let geminiFora = false;
+  const gem = createServer(async (req, res) => {
+    let corpo = ''; for await (const c of req) corpo += c;
+    const j = JSON.parse(corpo); pedidosGemini.push({ url: req.url, j });
+    if (geminiFora) { res.writeHead(500); return res.end('{}'); }
+    const ultima = j.contents[j.contents.length - 1].parts[0].text as string;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(respostaGemini(ultima.split('MENSAGEM DO VITOR: ')[1] ?? '')) }] } }] }));
+  });
+  await new Promise<void>((r) => gem.listen(0, '127.0.0.1', () => r()));
+  const { Avisos } = await import('../src/whatsapp.ts');
+  const { ComandosWhatsapp } = await import('../src/comandos.ts');
+  const { ConversaWhatsapp } = await import('../src/conversa.ts');
+  const { assinar } = await import('../src/util.ts');
+  const avisos = new Avisos(banco, { url: `http://127.0.0.1:${(waha.address() as any).port}`, apiKey: 'k', sessao: 'dz', para: '5585999990000' });
+  banco.setConfig('aviso_chat_id', null);
+  const comandos = new ComandosWhatsapp(banco, servico, avisos, config.fuso, config.baseUrl);
+  const conversa = new ConversaWhatsapp(banco, servico, comandos, config.fuso, { apiKey: 'g', modelo: 'gemini-teste', url: `http://127.0.0.1:${(gem.address() as any).port}/v1beta` });
+  const srv = criarServidor({ config: { ...config, wahaSessao: 'dz' } as any, banco, midias, servico, mcp, rotinas, drive, avisos, conversa });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const b2 = `http://127.0.0.1:${(srv.address() as any).port}`;
+  const segredo = assinar('whatsapp-webhook', config.segredoSessao).slice(0, 32);
+  let n = 0;
+  const msg = async (de: string, texto: string) => {
+    const r = await fetch(`${b2}/whatsapp/webhook/${segredo}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'message', session: 'dz', payload: { id: `m${++n}`, from: de, fromMe: false, body: texto } }) });
+    assert.equal(r.status, 200);
+    await new Promise((r) => setTimeout(r, 150));
+  };
+  const dia = (d: number) => new Date(Date.now() + d * 86400_000 + 7 * 3600_000).toISOString();
+  const novo = async (d: number) => { const m = await midias.salvar(await png(1080, 1350)); return servico.criar({ legenda: `Post do dia ${d} #deliveryzim`, midia_ids: [m.id], agendado_para: dia(40 + d) } as any, 'hermes').id; };
+  const a = await novo(1), b = await novo(2), c = await novo(3), d4 = await novo(4), e5 = await novo(5);
+
+  // segredo errado: 404 e nada acontece
+  assert.equal((await fetch(`${b2}/whatsapp/webhook/errado`, { method: 'POST', body: '{}' })).status, 404);
+  // estranho: ignorado em silêncio (nem chega ao Gemini)
+  await msg('5511988887777@c.us', 'aprova tudo aí');
+  assert.equal(enviados.length, 0);
+  assert.equal(pedidosGemini.length, 0);
+
+  // dono pede para aprovar um post: o Gemini aponta o id (e um id inventado, que é descartado)
+  respostaGemini = () => ({ resposta: 'Fechado.', acoes: [{ tipo: 'aprovar', ids: [a, 999999] }] });
+  await msg('558599990000@c.us', 'pode aprovar o primeiro');
+  assert.equal(banco.post(a)!.status, 'aprovado');
+  assert.match(enviados.at(-1).text, /Fechado\.[\s\S]*Aprovado: #\d+ sai/);
+  assert.equal(pedidosGemini[0].url, '/v1beta/models/gemini-teste:generateContent');
+  assert.match(pedidosGemini[0].j.contents.at(-1).parts[0].text, new RegExp(`#${b} \\|`), 'a fila vai junto');
+
+  // ajuste em linguagem natural, vindo de uma conta @lid do dono
+  respostaGemini = () => ({ resposta: 'Anotado.', acoes: [{ tipo: 'ajuste', ids: [b], motivo: 'Trocar o título da capa por: Sábado sem caos' }] });
+  await msg('111@lid', 'no segundo troca o título da capa por sábado sem caos');
+  assert.equal(banco.post(b)!.status, 'ajuste');
+  assert.equal(banco.post(b)!.motivo_ajuste, 'Trocar o título da capa por: Sábado sem caos');
+  // @lid de outra pessoa: ignorado
+  const antes = enviados.length;
+  await msg('222@lid', 'aprova o terceiro');
+  assert.equal(enviados.length, antes);
+  assert.equal(banco.post(c)!.status, 'aguardando_aprovacao');
+
+  // muitos de uma vez: pede confirmação; "sim" confirma
+  respostaGemini = () => ({ resposta: 'Beleza.', acoes: [{ tipo: 'aprovar', ids: [c, d4, e5, a] }] });
+  await msg('558599990000@c.us', 'aprova todos');
+  assert.equal(banco.post(c)!.status, 'aguardando_aprovacao');
+  assert.match(enviados.at(-1).text, /Confirma\?/);
+  respostaGemini = (m) => ({ resposta: 'Ok!', acoes: m === 'sim' ? [{ tipo: 'confirmar' }] : [] });
+  await msg('558599990000@c.us', 'sim');
+  assert.equal(banco.post(c)!.status, 'aprovado');
+  assert.equal(banco.post(e5)!.status, 'aprovado');
+  // o histórico da conversa vai junto na próxima pergunta
+  assert.ok(pedidosGemini.at(-1).j.contents.length >= 3);
+
+  // mensagem repetida (mesmo id) não roda duas vezes; Gemini fora do ar cai nos comandos
+  geminiFora = true;
+  await msg('558599990000@c.us', 'fila');
+  assert.match(enviados.at(-1).text, /Nada esperando|Esperando sua aprovação/);
+  await msg('558599990000@c.us', 'ver ' + a);
+  assert.match(enviados.at(-1).text, new RegExp(`Slide 1: http`), 'sem WAHA Plus manda o link do slide');
+
+  // ligar o webhook mantém os webhooks de outros sistemas; desligar tira só o nosso
+  const url = `${config.baseUrl}/whatsapp/webhook/${segredo}`;
+  await avisos.definirWebhook(url, true);
+  assert.equal(sessaoCfg.webhooks.length, 2);
+  assert.equal((await avisos.situacaoWebhook(url)).ligado, true);
+  await avisos.definirWebhook(url, false);
+  assert.deepEqual(sessaoCfg.webhooks.map((w: any) => w.url), ['https://outro.sistema/webhook']);
+  srv.close(); waha.close(); gem.close();
+});
+
 servidor.close();
 googleSrv.close();
 meta.close();
