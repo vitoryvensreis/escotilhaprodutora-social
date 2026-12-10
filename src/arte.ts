@@ -64,6 +64,17 @@ export function marcarTexto(s: string, cor: string): string {
   return `<span foreground="${cor}">${partes.map((p, i) => (i % 2 ? `<span font_weight="800">${escapar(p)}</span>` : escapar(p))).join('')}</span>`;
 }
 
+// Seta "→" em SVG, na altura da linha do texto (traço reto com ponta, cantos arredondados).
+export function setaSvg(cor: string, altura: number): { svg: Buffer; largura: number } {
+  const h = Math.max(20, altura);
+  const larg = Math.round(h * 1.1);
+  const meio = Math.round(h / 2);
+  const tr = Math.max(4, Math.round(h * 0.13));
+  const ponta = Math.round(h * 0.3);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${larg}" height="${h}"><g fill="none" stroke="${cor}" stroke-width="${tr}" stroke-linecap="round" stroke-linejoin="round"><line x1="${tr}" y1="${meio}" x2="${larg - tr}" y2="${meio}"/><polyline points="${larg - tr - ponta},${meio - ponta} ${larg - tr},${meio} ${larg - tr - ponta},${meio + ponta}"/></g></svg>`;
+  return { svg: Buffer.from(svg), largura: larg };
+}
+
 export function caixaAlta(s: string): string {
   return s.toLocaleUpperCase('pt-BR');
 }
@@ -90,7 +101,8 @@ export class MotorArte {
   private fonte(tipo: Fonte, tamanho: number): { font: string; fontfile: string } {
     return tipo === 'titulo'
       ? { font: `Novecento sans UltraBold ${tamanho}`, fontfile: join(this.pastaFontes, 'Novecento-UltraBold.otf') }
-      : { font: `DM Sans ${tamanho}`, fontfile: join(this.pastaFontes, 'DMSans.ttf') };
+      // A família do arquivo variável é "DM Sans 9pt": só "DM Sans" fazia o Pango cair na fonte do título.
+      : { font: `DM Sans 9pt Regular ${tamanho}`, fontfile: join(this.pastaFontes, 'DMSans.ttf') };
   }
 
   // Desenha o texto do maior tamanho ao menor até caber na caixa. null = não coube nem no menor.
@@ -194,9 +206,15 @@ export class MotorArte {
       const rodapeY = A - (formato === 'story' ? 260 : 110);
       if (total > 1 && !ultimo) {
         const cont = await this.textoQueCabe(`<span foreground="${pal.texto}" font_weight="700">${n} / ${total}</span>`, 'texto', { largura: 200, altura: 60 }, { max: 32, min: 32 });
-        const arr = await this.textoQueCabe(`<span foreground="${pal.destaque}">ARRASTA  →</span>`, 'titulo', { largura: 400, altura: 60 }, { max: 36, min: 36 });
+        // A Novecento não tem o caractere da seta: ela é desenhada em SVG ao lado da palavra.
+        const arr = await this.textoQueCabe(`<span foreground="${pal.destaque}">ARRASTA</span>`, 'titulo', { largura: 400, altura: 60 }, { max: 36, min: 36 });
         if (cont) camadas.push({ input: cont.png, top: rodapeY, left: MARGEM });
-        if (arr) camadas.push({ input: arr.png, top: rodapeY, left: L - MARGEM - arr.largura });
+        if (arr) {
+          const seta = setaSvg(pal.destaque, arr.altura);
+          const xSeta = L - MARGEM - seta.largura;
+          camadas.push({ input: seta.svg, top: rodapeY, left: xSeta });
+          camadas.push({ input: arr.png, top: rodapeY, left: xSeta - 14 - arr.largura });
+        }
       }
 
       // Área do conteúdo (as camadas do conteúdo vão para "conteudo" e são centralizadas na vertical no fim).
