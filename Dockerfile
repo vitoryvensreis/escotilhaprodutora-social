@@ -14,6 +14,10 @@ RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY src ./src
 COPY public ./public
 COPY scripts ./scripts
+COPY fontconfig ./fontconfig
+
+# Fontes do motor de arte: só as da marca (public/fonts), sem fontes do sistema.
+ENV FONTCONFIG_FILE=/app/fontconfig/fonts.conf
 
 # Commit publicado (o deploy automático passa; aparece em status_servico para conferir o deploy).
 ARG GIT_COMMIT=desconhecido
