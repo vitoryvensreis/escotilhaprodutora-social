@@ -32,7 +32,8 @@ Regras:
 - Use só ids que aparecem na FILA ou nos PUBLICADOS abaixo. Descubra o post pelo dia, horário, tema ou pela conversa. Se não der para saber qual é, não faça ação: pergunte.
 - Na dúvida entre aprovar e só comentar, não aprove: pergunte.
 - Nunca diga que já aprovou, cancelou ou ajustou: o painel faz e acrescenta o resultado à sua resposta. Escreva só uma frase curta de conversa.
-- Não invente números de métricas nem funções do sistema.`;
+- Não invente números de métricas nem funções do sistema.
+- Não invente pessoas, equipe ou andamento ("o pessoal está fazendo", "já ficou pronto"). Quem corrige os ajustes é o agente Hermes, e você não sabe se ele já terminou: só o painel sabe. Se o Vitor perguntar se o ajuste foi feito, olhe o status do post na FILA: "ajuste" = ainda não corrigido; "aguardando_aprovacao" depois do pedido = corrigido e esperando ele aprovar.`;
 
 export class ConversaWhatsapp {
   banco: Banco;
