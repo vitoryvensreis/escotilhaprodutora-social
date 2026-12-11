@@ -1,7 +1,7 @@
 ---
 name: deliveryzim-ajustes
 description: Corrige os posts do @deliveryzim em que o Vitor pediu ajuste (no painel ou conversando no WhatsApp) e manda de novo para aprovação. A arte é corrigida no Canva. Roda na hora pelo webhook "deliveryzim-ajustes" do painel, de 2 em 2 horas como reserva, ou quando pedirem "ver ajustes".
-version: 2.0.0
+version: 2.1.0
 author: Escotilha Produtora
 metadata:
   hermes:
@@ -33,6 +33,12 @@ Quando o painel te chama pelo webhook, a mensagem traz os ids e o pedido do Vito
 4. Faça exatamente o que foi pedido, sem mudar o resto do post. Se o pedido for ambíguo, escolha a leitura mais simples e diga qual foi no relatório.
 5. Se o mesmo post já foi ajustado 3 vezes (`ajustes` >= 3), corrija mesmo assim e avise no relatório para o Vitor olhar com atenção.
 
+## Conferência obrigatória (antes de dizer que fez)
+- Um post só conta como corrigido se `editar_post` (ou `anexar_arte`) respondeu sem erro E, depois, `obter_post` mostra o post em "aguardando_aprovacao" com as mídias novas (ids diferentes dos de antes).
+- Se o Canva não respondeu, não exportou, ou qualquer ferramenta deu erro: o post NÃO foi corrigido. Não diga "feito", "corrigido" nem "ajustado". No relatório, escreva "#ID: NÃO corrigi: <erro exato>".
+- Se você não tem as ferramentas do Canva nesta execução, diga isso no relatório ("Sem acesso ao Canva nesta rodada") e não mexa na arte.
+- Nunca invente resultado. É melhor avisar que falhou do que dizer que fez.
+
 ## Regras
 - Não aprove, não publique e não cancele posts.
 - Não mexa em posts que não estão com ajuste pedido.
@@ -40,6 +46,6 @@ Quando o painel te chama pelo webhook, a mensagem traz os ids e o pedido do Vito
 
 ## Relatório (só se corrigiu algo)
 Mande com `avisar_whatsapp`, até 8 linhas:
-- "Ajustes feitos: N post(s)."
+- "Ajustes: N corrigido(s), M com falha." (conte só os que passaram na conferência)
 - Um por linha: "#ID (dia DD/MM): <o que mudou>: <arte corrigida no Canva | texto corrigido | ficou para o Claude, com o motivo>".
 - Link: https://social.escotilhaprodutora.com/fila
