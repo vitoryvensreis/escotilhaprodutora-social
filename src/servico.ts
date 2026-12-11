@@ -59,6 +59,8 @@ export class Servico {
   midias: Midias;
   fuso: string;
   horariosPadrao: string[];
+  // Chamado depois de cada pedido de ajuste (o main.ts liga no gatilho do Hermes).
+  aoPedirAjuste: ((p: PostCompleto, quem: 'painel' | 'whatsapp') => void) | null = null;
 
   constructor(banco: Banco, midias: Midias, fuso: string, horariosPadrao: string[]) {
     this.banco = banco;
@@ -194,7 +196,9 @@ export class Servico {
     if (!texto) throw new ErroRegra('Escreva o que precisa ajustar, para o agente saber o que corrigir.');
     this.banco.atualizarPost(id, { status: 'ajuste', motivo_ajuste: texto.slice(0, 1000), ajustes: (p.ajustes ?? 0) + 1 });
     this.banco.log(quem, 'devolver', id, { motivo: texto });
-    return this.obter(id);
+    const atualizado = this.obter(id);
+    try { this.aoPedirAjuste?.(atualizado, quem); } catch { /* o aviso ao agente nunca impede o ajuste */ }
+    return atualizado;
   }
 
   // Pauta sem arte: o redator cria com legenda e briefing; quem faz a arte anexa depois.

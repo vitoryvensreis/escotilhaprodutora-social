@@ -248,14 +248,44 @@ Com `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSAO` e `AVISO_WHATSAPP` no `.env`, o se
    - **Claude** (tarefa agendada 2x por dia): os posts com telas reais do sistema e os reels.
 3. **Revisão** (Hermes, toda noite, skill `deliveryzim-revisor`): confere promessas, legenda e regras, corrige texto e deixa "Revisado: ..." na observação.
 4. **Aprovação** (Vitor): no painel ou conversando pelo WhatsApp. Ele aprova ou pede ajuste com o motivo, e o post fica "Ajuste pedido".
-5. **Ajustes** (Hermes, de 2 em 2 horas, skill `deliveryzim-ajustes`): texto ou horário com `editar_post` (volta para aprovação); arte com `pedir_nova_arte` (o Claude refaz na próxima rodada). Avisa no WhatsApp.
+5. **Ajustes** (Hermes, skill `deliveryzim-ajustes`): assim que o Vitor pede ajuste (painel ou WhatsApp), o painel chama o webhook do Hermes (veja "Ajuste na hora" abaixo). Texto ou horário com `editar_post`; arte corrigida no **Canva** (o design do link "Canva:" da observação, ou uma cópia do modelo da marca), exportada e trocada com `editar_post` (volta para aprovação). Só posts com telas reais ou reels sem modelo ficam para o Claude. A rotina de 2 em 2 horas continua como reserva. Avisa no WhatsApp.
 
 Nenhum agente aprova ou publica.
 
 ### Modo automático (opcional, ligado só no painel)
 Em Configurações > Modo automático, o Vitor pode ligar a aprovação automática: os posts dos agentes com "Revisado: ok" (ou "Revisado: corrigi ...") são aprovados sozinhos X horas antes do horário (2, 6, 12 ou 24). Posts com "Revisado: atenção", sem revisão ou criados no próprio painel ficam segurados. Cada aprovação automática e cada post segurado gera aviso no WhatsApp, com o link para cancelar. Mudar a legenda ou a arte depois da revisão apaga a marca "Revisado". Com o modo ligado, o painel também avisa uma vez por dia se faltar post nos próximos 3 dias. Nenhuma ferramenta MCP liga o modo nem aprova.
 
-As skills ficam em `hermes/skills/` (marca, pauta, ajustes, revisor e relatório). Para instalar ou atualizar no usuário `hermes`:
+### Ajuste na hora (webhook do Hermes)
+Quando um post vai para "Ajuste pedido", o painel espera 20 segundos (para juntar vários pedidos da mesma mensagem) e faz um POST assinado (HMAC-SHA256 V2: `X-Webhook-Timestamp` + `X-Webhook-Signature-V2`) no webhook do gateway do Hermes, com `event_type: ajuste_pedido`, os ids e o pedido de cada post. Se o Hermes estiver fora, o post continua "Ajuste pedido" e a rotina de 2 em 2 horas pega. O resultado do último aviso aparece em `status_servico` (`hermes_ultimo_aviso`).
+
+Para ligar (uma vez, na VPS):
+
+```bash
+# 1. Webhook do gateway do Hermes ouvindo só para o Docker (não expor a porta 8644 na internet)
+su - hermes -c 'cat >> ~/.hermes/.env' <<'EOF2'
+WEBHOOK_ENABLED=true
+WEBHOOK_PORT=8644
+EOF2
+#    e em ~/.hermes/config.yaml: platforms.webhook.extra.host: 172.17.0.1 (IP do docker0; confira com `ip -4 addr show docker0`)
+
+# 2. Rota que roda a skill de ajustes (guarde a URL e o segredo que o comando devolve)
+su - hermes -c "hermes webhook subscribe deliveryzim-ajustes \
+  --events ajuste_pedido \
+  --skills deliveryzim-marca,deliveryzim-criacao,deliveryzim-ajustes \
+  --description 'Ajustes pedidos pelo Vitor no painel Social' \
+  --prompt 'O Vitor acabou de pedir ajuste pelo {origem} nos posts {ids}:\n{resumo}\n\nRode agora a skill deliveryzim-ajustes. Arte se corrige no Canva.'"
+su - hermes -c 'hermes gateway restart'
+
+# 3. No .env do painel (a URL com host.docker.internal no lugar do IP/localhost)
+HERMES_WEBHOOK_URL=http://host.docker.internal:8644/webhooks/deliveryzim-ajustes
+HERMES_WEBHOOK_SEGREDO=<segredo devolvido no passo 2>
+docker compose up -d --build
+
+# 4. Teste
+su - hermes -c "hermes webhook test deliveryzim-ajustes --payload '{\"event_type\":\"ajuste_pedido\",\"origem\":\"teste\",\"ids\":\"nenhum\",\"resumo\":\"teste, nao mexa em nada\"}'"
+```
+
+As skills ficam em `hermes/skills/` (marca, pauta, criação, ajustes, revisor e relatório). Para instalar ou atualizar no usuário `hermes`:
 
 ```bash
 cp -r /opt/escotilhaprodutora-social/hermes/skills/* /home/hermes/.hermes/skills/

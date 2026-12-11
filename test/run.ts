@@ -1002,6 +1002,53 @@ await caso('mídias: arte 3:4 do Canva vira 4:5 no feed (corte no meio); capa e 
   assert.equal(banco.midia(quadrado.id)!.altura, 1080);
 });
 
+await caso('gatilho do Hermes: ajuste pedido vira um só webhook assinado (HMAC V2)', async () => {
+  const { GatilhoHermes } = await import('../src/hermes.ts');
+  const { createHmac } = await import('node:crypto');
+  const recebidos: { corpo: string; ts: string; sig: string }[] = [];
+  const hermesSrv = createServer(async (req, res) => {
+    let corpo = '';
+    for await (const c of req) corpo += c;
+    recebidos.push({ corpo, ts: String(req.headers['x-webhook-timestamp']), sig: String(req.headers['x-webhook-signature-v2']) });
+    res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"status":"accepted"}');
+  });
+  await new Promise<void>((r) => hermesSrv.listen(0, '127.0.0.1', r));
+  const porta = (hermesSrv.address() as AddressInfo).port;
+  const g = new GatilhoHermes(banco, { url: `http://127.0.0.1:${porta}/webhooks/deliveryzim-ajustes`, segredo: 'seg-teste', esperaMs: 30 });
+  const anterior = servico.aoPedirAjuste;
+  servico.aoPedirAjuste = (p, quem) => g.ajustePedido(p, quem);
+  try {
+    const ids: number[] = [];
+    for (let i = 0; i < 2; i++) {
+      const p = servico.criarPauta({ briefing: `Carrossel ${i}`, legenda: `Legenda ${i}`, agendado_para: new Date(Date.now() + (5 + i) * 86400_000).toISOString() }, 'hermes');
+      banco.atualizarPost(p.id, { status: 'aguardando_aprovacao', observacao: i === 0 ? 'Canva: https://www.canva.com/design/DAG123/edit' : null });
+      ids.push(p.id);
+    }
+    servico.devolver(ids[0], 'Seta no arrasta', 'whatsapp');
+    servico.devolver(ids[1], 'Texto em peso regular', 'whatsapp');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(recebidos.length, 1, 'os dois ajustes vão juntos');
+    const { corpo, ts, sig } = recebidos[0];
+    assert.equal(sig, createHmac('sha256', 'seg-teste').update(`${ts}.${corpo}`).digest('hex'));
+    const j = JSON.parse(corpo);
+    assert.equal(j.event_type, 'ajuste_pedido');
+    assert.equal(j.origem, 'WhatsApp');
+    assert.match(j.resumo, new RegExp(`#${ids[0]} \\(arte no Canva\\): Seta no arrasta`));
+    assert.match(j.resumo, new RegExp(`#${ids[1]}: Texto em peso regular`));
+    assert.equal(servico.obter(ids[0]).status, 'ajuste');
+    // Hermes fora do ar: o ajuste continua anotado (a rotina pega depois).
+    hermesSrv.close();
+    const p3 = servico.criarPauta({ briefing: 'Post 3', legenda: 'L3', agendado_para: new Date(Date.now() + 8 * 86400_000).toISOString() }, 'hermes');
+    banco.atualizarPost(p3.id, { status: 'aguardando_aprovacao' });
+    servico.devolver(p3.id, 'Outra cor', 'painel');
+    assert.equal(servico.obter(p3.id).status, 'ajuste');
+    assert.equal(await g.enviar(), false);
+  } finally {
+    servico.aoPedirAjuste = anterior;
+    hermesSrv.close();
+  }
+});
+
 servidor.close();
 googleSrv.close();
 meta.close();

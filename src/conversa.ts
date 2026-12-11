@@ -42,6 +42,7 @@ export class ConversaWhatsapp {
   apiKey: string | null;
   modelos: string[];
   url: string;
+  hermesLigado = false;
 
   constructor(banco: Banco, servico: Servico, comandos: ComandosWhatsapp, fuso: string, op: { apiKey: string | null; modelo: string; url?: string }) {
     this.banco = banco;
@@ -165,9 +166,10 @@ export class ConversaWhatsapp {
         for (const id of ids) {
           try {
             this.servico.devolver(id, a.motivo?.trim() || 'Ajuste pedido pelo WhatsApp (sem detalhe).', 'whatsapp');
-            saida.push(`Ajuste anotado no #${id}: "${(a.motivo ?? '').slice(0, 160)}". O agente corrige e te manda de novo.`);
+            saida.push(`Ajuste anotado no #${id}: "${(a.motivo ?? '').slice(0, 160)}".`);
           } catch (e) { saida.push(`#${id}: ${e instanceof ErroRegra ? e.message : 'não consegui pedir o ajuste'}`); }
         }
+        if (ids.length) saida.push(this.hermesLigado ? 'Já mandei para o Hermes: ele corrige (no Canva, se a arte for de lá) e te manda de novo para aprovar.' : 'O agente corrige na próxima rodada (até 2 horas) e te manda de novo.');
       } else if (a.tipo === 'ver') {
         for (const id of ids.slice(0, 3)) saida.push(await this.comandos.ver(id, false));
       } else if (a.tipo === 'confirmar') {

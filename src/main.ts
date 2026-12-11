@@ -18,6 +18,7 @@ import { ConversaWhatsapp } from './conversa.ts';
 import { join } from 'node:path';
 import { aprovarAutomatico, conferirAgenda, textoAviso } from './autonomo.ts';
 import { partesNoFuso } from './util.ts';
+import { GatilhoHermes } from './hermes.ts';
 
 const config = carregarConfig();
 const banco = new Banco(config.dataDir);
@@ -29,12 +30,17 @@ const publicador = new Publicador(banco, midias, graph, { igUserId: config.igUse
 const rotinas = new Rotinas(banco, graph, config.igUserId, config.dataDir, config.fuso);
 rotinas.avisar = avisar;
 const servico = new Servico(banco, midias, config.fuso, config.horariosPadrao);
+const hermes = new GatilhoHermes(banco, { url: config.hermesWebhookUrl, segredo: config.hermesWebhookSegredo });
+servico.aoPedirAjuste = (p, quem) => hermes.ajustePedido(p, quem);
 const drive = new Drive(banco, { clientId: config.googleClientId, clientSecret: config.googleClientSecret, baseUrl: config.baseUrl, segredo: config.segredoSessao });
 const imagens = new ImagensGemini(banco, { apiKey: config.geminiApiKey, modelo: config.geminiModeloImagem, limiteDia: config.geminiLimiteDia });
 const motor = new MotorArte(banco, join(import.meta.dirname, '..', 'public'));
 const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos, imagens, motor);
+mcp.hermes = hermes;
 const comandos = new ComandosWhatsapp(banco, servico, avisos, config.fuso, config.baseUrl);
 const conversa = new ConversaWhatsapp(banco, servico, comandos, config.fuso, { apiKey: config.geminiApiKey, modelo: config.geminiModeloTexto });
+conversa.hermesLigado = hermes.configurado;
+comandos.hermesLigado = hermes.configurado;
 const servidor = criarServidor({ config, banco, midias, servico, mcp, rotinas, drive, motor, avisos, conversa });
 
 // Arquivos novos vão direto para o Drive (nada é gravado na VPS). Se o Drive falhar na hora, o arquivo
