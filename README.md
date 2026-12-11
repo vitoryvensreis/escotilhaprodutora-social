@@ -268,12 +268,12 @@ WEBHOOK_PORT=8644
 EOF2
 #    e em ~/.hermes/config.yaml: platforms.webhook.extra.host: 172.17.0.1 (IP do docker0; confira com `ip -4 addr show docker0`)
 
-# 2. Rota que roda a skill de ajustes (guarde a URL e o segredo que o comando devolve)
-su - hermes -c "hermes webhook subscribe deliveryzim-ajustes \
-  --events ajuste_pedido \
-  --skills deliveryzim-marca,deliveryzim-criacao,deliveryzim-ajustes \
+# 2. Rota que dispara a tarefa agendada de ajustes (a rotina de 2 em 2 h, que tem o Canva e a skill).
+#    Rota de webhook "solta" roda com ferramentas mínimas (sem Canva, uma skill só): por isso usa --cron-job.
+su - hermes -c 'hermes cron list'   # anote o ID da tarefa de ajustes
+su - hermes -c "hermes webhook subscribe deliveryzim-ajustes --events ajuste_pedido --cron-job ID_DA_TAREFA \
   --description 'Ajustes pedidos pelo Vitor no painel Social' \
-  --prompt 'O Vitor acabou de pedir ajuste pelo {origem} nos posts {ids}:\n{resumo}\n\nRode agora a skill deliveryzim-ajustes. Arte se corrige no Canva.'"
+  --prompt 'O Vitor acabou de pedir ajuste pelo {origem} nos posts {ids}:\n{resumo}'"
 su - hermes -c 'hermes gateway restart'
 
 # 3. No .env do painel (a URL com host.docker.internal no lugar do IP/localhost)
