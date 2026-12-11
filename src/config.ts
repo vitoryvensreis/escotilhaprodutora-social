@@ -31,6 +31,8 @@ export type Config = {
   geminiModeloImagem: string;
   geminiModeloTexto: string;
   geminiLimiteDia: number;
+  hermesWebhookUrl: string | null;
+  hermesWebhookSegredo: string | null;
 };
 
 export function carregarConfig(): Config {
@@ -61,5 +63,7 @@ export function carregarConfig(): Config {
     geminiModeloImagem: process.env.GEMINI_MODELO_IMAGEM || 'gemini-3.1-flash-image',
     geminiModeloTexto: process.env.GEMINI_MODELO_TEXTO || 'gemini-flash-latest',
     geminiLimiteDia: Number(process.env.GEMINI_LIMITE_DIA || 30),
+    hermesWebhookUrl: process.env.HERMES_WEBHOOK_URL || null,
+    hermesWebhookSegredo: process.env.HERMES_WEBHOOK_SEGREDO || null,
   };
 }

@@ -12,6 +12,9 @@ services:
     # Só escuta localmente; o proxy reverso (Nginx, Traefik etc.) publica em HTTPS.
     ports:
       - "127.0.0.1:3080:3080"
+    # Para avisar o Hermes (mesma VPS, fora do Docker) pelo webhook dele.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     logging:
       driver: json-file
       options:

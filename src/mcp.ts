@@ -12,8 +12,9 @@ import type { Banco } from './db.ts';
 import { ErroRegra } from './servico.ts';
 import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
+import type { GatilhoHermes } from './hermes.ts';
 
-const VERSAO = '0.6.2';
+const VERSAO = '0.6.3';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Ferramenta = {
@@ -32,6 +33,7 @@ export class ServidorMcp {
   avisos: Avisos | null;
   imagens: ImagensGemini | null;
   motor: MotorArte | null;
+  hermes: GatilhoHermes | null = null;
   ferramentas: Ferramenta[];
 
   constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null, imagens: ImagensGemini | null = null, motor: MotorArte | null = null) {
@@ -418,6 +420,8 @@ export class ServidorMcp {
             token_erro: this.banco.getConfig('token_erro'),
             whatsapp_configurado: Boolean(this.avisos?.configurado),
             gemini_configurado: Boolean(this.imagens?.configurado),
+            hermes_avisado_na_hora: Boolean(this.hermes?.configurado),
+            hermes_ultimo_aviso: (() => { try { return JSON.parse(this.banco.getConfig('hermes_ultimo_aviso') ?? 'null'); } catch { return null; } })(),
             esperando_arte: this.banco.listarPosts({ status: ['aguardando_arte'] }).length,
             com_ajuste_pedido: this.banco.listarPosts({ status: ['ajuste'] }).length,
             modo_automatico: this.banco.getConfig('auto_aprovar') === '1',

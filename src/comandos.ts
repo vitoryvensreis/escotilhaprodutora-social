@@ -33,6 +33,7 @@ export class ComandosWhatsapp {
   avisos: Avisos;
   fuso: string;
   baseUrl: string;
+  hermesLigado = false;
 
   constructor(banco: Banco, servico: Servico, avisos: Avisos, fuso: string, baseUrl: string) {
     this.banco = banco;
@@ -143,7 +144,7 @@ export class ComandosWhatsapp {
       if (!motivo) return `Diga o que mudar: "ajuste ${m[1]} troca o título da capa por ...".`;
       try {
         const p = this.servico.devolver(Number(m[1]), motivo, 'whatsapp');
-        return `Ajuste anotado no #${p.id}. O agente corrige (em até 2 horas) e manda de novo para você.`;
+        return `Ajuste anotado no #${p.id}. ${this.hermesLigado ? 'Já mandei para o Hermes: ele corrige (no Canva, se a arte for de lá) e te manda de novo.' : 'O agente corrige (em até 2 horas) e manda de novo para você.'}`;
       } catch (e) { return e instanceof ErroRegra ? `#${m[1]}: ${e.message}` : 'Não consegui pedir o ajuste.'; }
     }
 
