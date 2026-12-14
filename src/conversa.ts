@@ -14,9 +14,34 @@ type Turno = { quem: 'vitor' | 'painel'; texto: string };
 const MAX_HISTORICO = 12;
 const APROVAR_SEM_CONFIRMAR = 3;
 
-const INSTRUCOES = `Você é o assistente do Instagram @deliveryzim e conversa pelo WhatsApp só com o Vitor, dono do Deliveryzim (sistema para restaurantes, pizzarias, hamburguerias e lanchonetes).
+type MarcaMarketing = 'deliveryzim' | 'vorp';
+type FormatoVorp = 'imagem' | 'carrossel' | 'reels';
+
+// O roteador recebe somente mensagens que já passaram por Avisos.ehDono no webhook WAHA.
+// Nunca recebe um número do usuário nem altera o destinatário de avisos.
+export function interpretarMarketing(texto: string): { marca: MarcaMarketing | null; ambigua: boolean; criar: boolean; formato: FormatoVorp | null; tema: string; selecionar: boolean } {
+  const t = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const vorp = /\bvorp\b/.test(t);
+  const deliveryzim = /\bdeliveryzim\b/.test(t);
+  const marca = vorp === deliveryzim ? null : vorp ? 'vorp' : 'deliveryzim';
+  const formatos: FormatoVorp[] = [];
+  if (/\bcarro(?:s|ss)e(?:l|is)\b|\bcarrossel\b/.test(t)) formatos.push('carrossel');
+  if (/\b(?:reels?|videos?)\b/.test(t)) formatos.push('reels');
+  if (/\b(?:imagem|estatico|post estatico|post unico)\b/.test(t)) formatos.push('imagem');
+  const formato = formatos.length === 1 ? formatos[0] : formatos.length === 0 && /\bpost\b/.test(t) ? 'imagem' : null;
+  const negado = /\b(?:nao|nunca|cancele|cancela|cancelar|desista)\b/.test(t);
+  const pergunta = /^(?:como|qual|quais|quando|por que|quanto|quantos|voce consegue|consegue explicar)\b/.test(t.trim()) || /\b(?:exemplo|ideias|sugestoes|roteiro|como fazer)\b/.test(t);
+  const criar = !negado && !pergunta && /\b(?:crie|cria|criar|gere|gera|gerar|faca|faz|fazer|produza|produzir|monte|monta|montar)\b/.test(t);
+  const temaMatch = texto.match(/(?:\bsobre\s+|\btema\s*:\s*|\btema\s+(?:de|sobre)\s+)(.+)$/i);
+  const tema = (temaMatch?.[1] ?? '').replace(/\s+(?:para|pra|da|do)\s+(?:a\s+|o\s+|grupo\s+)?(?:vorp|deliveryzim)\b\s*$/i, '').replace(/\s+(?:pf|por favor)\s*$/i, '').trim().slice(0, 500);
+  const selecionar = Boolean(marca) && !criar && /^(?:(?:agora|entao|teria que ser|quero|vamos|mude|mudar|troque|trocar|selecione|usar)\s+)*(?:(?:para|pra|da|do|com|marca)\s+)*(?:a\s+|o\s+|grupo\s+)*(?:vorp|deliveryzim)[.!?\s]*$/.test(t.trim());
+  return { marca, ambigua: vorp && deliveryzim, criar, formato, tema, selecionar };
+}
+
+
+const INSTRUCOES = `Você é o módulo Deliveryzim do assistente de marketing da Escotilha para o Instagram @deliveryzim e conversa pelo WhatsApp só com o Vitor, dono do Deliveryzim (sistema para restaurantes, pizzarias, hamburguerias e lanchonetes).
 Fale em português do Brasil, informal e curto (mensagem de WhatsApp, sem markdown, sem emojis).
-Assuntos: os posts da fila (pautas, artes, legendas, horários), aprovações, ajustes, métricas e ideias de conteúdo do Deliveryzim. Fora disso, diga numa frase que você só cuida do Instagram do Deliveryzim.
+Assuntos: os posts da fila (pautas, artes, legendas, horários), aprovações, ajustes, métricas e ideias de conteúdo do Deliveryzim. Para assuntos de outra marca, não use ids nem métricas do Deliveryzim; peça para selecionar a marca correspondente.
 
 Você pode pedir ao painel estas ações (campo "acoes"):
 - aprovar: o Vitor deixou claro que quer aprovar (ex.: "pode aprovar", "manda ver o de sexta", "tá bom esse"). ids dos posts.
@@ -184,9 +209,49 @@ export class ConversaWhatsapp {
     return saida.filter(Boolean);
   }
 
+  private async criarVorp(formato: FormatoVorp, tema: string): Promise<string> {
+    const url = process.env.VORP_N8N_WEBHOOK_URL;
+    const token = process.env.VORP_N8N_WEBHOOK_TOKEN;
+    if (!url || !token || token.length < 32) return 'A criação da VORP pelo WhatsApp ainda está aguardando a configuração segura do n8n.';
+    try {
+      const destino = new URL(url);
+      if (destino.protocol !== 'https:' || destino.username || destino.password || destino.hash || destino.search) throw new Error('URL inválida');
+      const resposta = await fetch(destino, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-VORP-Webhook-Token': token },
+        body: JSON.stringify({ marca: 'vorp', acao: 'criar', formato, tema }),
+        redirect: 'error', signal: AbortSignal.timeout(15_000),
+      });
+      if (!resposta.ok) {
+        this.banco.log('sistema', 'falha_vorp_n8n', null, { status: resposta.status });
+        return 'O n8n não aceitou o pedido VORP (HTTP ' + resposta.status + '). Nenhuma criação foi confirmada.';
+      }
+      this.banco.log('whatsapp', 'pedido_vorp_n8n', null, { formato });
+      return 'Pedido VORP aceito pelo n8n: ' + formato + (tema ? ' sobre ' + tema : ' com tema novo') + '. A arte ou vídeo ainda não está pronto; o fluxo envia a notificação quando terminar. Não será publicado no Instagram por este comando.';
+    } catch {
+      this.banco.log('sistema', 'falha_vorp_n8n', null, { motivo: 'conexão' });
+      return 'Não consegui confirmar o pedido no n8n. Confira as execuções antes de repetir para evitar duplicidade.';
+    }
+  }
+
   async responder(mensagem: string): Promise<string | null> {
     const texto = String(mensagem ?? '').trim().slice(0, 2000);
     if (!texto) return null;
+    const pedido = interpretarMarketing(texto);
+    if (pedido.ambigua) return 'Qual marca você quer atender agora: VORP ou Deliveryzim?';
+    const salva = this.banco.getConfig('wa_marca_ativa');
+    const ativa = salva === 'vorp' || salva === 'deliveryzim' ? salva : null;
+    if (pedido.marca && (pedido.criar || pedido.selecionar)) this.banco.setConfig('wa_marca_ativa', pedido.marca);
+    if (pedido.selecionar && !pedido.criar) return pedido.marca === 'vorp'
+      ? 'VORP selecionada. Peça um post, carrossel ou Reels; pode indicar o tema ou deixar o planejamento escolher.'
+      : 'Deliveryzim selecionado. Você pode consultar a fila, métricas, aprovar ou pedir ajustes.';
+    const marca = pedido.marca ?? ativa;
+    if (pedido.criar && pedido.formato && !marca) return 'Para qual marca: VORP ou Deliveryzim? Selecione a marca e envie o pedido.';
+    if (marca === 'vorp') {
+      // Não enviar comandos VORP ao Gemini do Deliveryzim nem executar aprovações da outra marca.
+      if (pedido.criar && pedido.formato) return this.criarVorp(pedido.formato, pedido.tema);
+      return 'Na VORP posso solicitar uma arte nova ao n8n: diga "crie um carrossel sobre gestão comercial", "crie um post" ou "crie um Reels". Aprovação e edição de artes VORP ainda não estão integradas. Para voltar à outra marca, diga Deliveryzim.';
+    }
     if (!this.apiKey) return this.comandos.executar(texto);
     let r: { resposta: string; acoes: Acao[] };
     try {
