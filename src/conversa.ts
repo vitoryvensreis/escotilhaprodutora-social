@@ -25,7 +25,7 @@ export function interpretarMarketing(texto: string): { marca: MarcaMarketing | n
   const deliveryzim = /\bdeliveryzim\b/.test(t);
   const marca = vorp === deliveryzim ? null : vorp ? 'vorp' : 'deliveryzim';
   const formatos: FormatoVorp[] = [];
-  if (/\bcarro(?:s|ss)e(?:l|is)\b|\bcarrossel\b/.test(t)) formatos.push('carrossel');
+  if (/\bcarro(?:c|s|ss)e(?:l|is)\b|\bcarrossel\b/.test(t)) formatos.push('carrossel');
   if (/\b(?:reels?|videos?)\b/.test(t)) formatos.push('reels');
   if (/\b(?:imagem|estatico|post estatico|post unico)\b/.test(t)) formatos.push('imagem');
   const formato = formatos.length === 1 ? formatos[0] : formatos.length === 0 && /\bpost\b/.test(t) ? 'imagem' : null;
@@ -222,7 +222,7 @@ export class ConversaWhatsapp {
         body: JSON.stringify({ marca: 'vorp', acao: 'criar', formato, tema }),
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
-      if (!resposta.ok) {
+      if (resposta.status !== 202) {
         this.banco.log('sistema', 'falha_vorp_n8n', null, { status: resposta.status });
         return 'O n8n não aceitou o pedido VORP (HTTP ' + resposta.status + '). Nenhuma criação foi confirmada.';
       }
