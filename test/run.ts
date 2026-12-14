@@ -989,6 +989,49 @@ await caso('whatsapp: conversa só com o dono, entende pelo Gemini e o painel ex
   assert.equal((await avisos.situacaoWebhook(url)).ligado, true);
   await avisos.definirWebhook(url, false);
   assert.deepEqual(sessaoCfg.webhooks.map((w: any) => w.url), ['https://outro.sistema/webhook']);
+  // Multimarcas: o filtro do dono continua antes de qualquer chamada ao n8n.
+  const fetchReal = globalThis.fetch;
+  const urlVorpAnterior = process.env.VORP_N8N_WEBHOOK_URL;
+  const tokenVorpAnterior = process.env.VORP_N8N_WEBHOOK_TOKEN;
+  const marcaAnterior = banco.getConfig('wa_marca_ativa');
+  const pedidosVorp: any[] = [];
+  const urlVorp = 'https://n8n.example.invalid/webhook/vorp-whatsapp-criar';
+  const tokenVorp = 'teste-' + 'x'.repeat(64);
+  process.env.VORP_N8N_WEBHOOK_URL = urlVorp;
+  process.env.VORP_N8N_WEBHOOK_TOKEN = tokenVorp;
+  banco.setConfig('wa_marca_ativa', null);
+  globalThis.fetch = async (input, init) => {
+    if (String(input) !== urlVorp) return fetchReal(input, init);
+    assert.equal(new Headers(init?.headers).get('X-VORP-Webhook-Token'), tokenVorp);
+    pedidosVorp.push(JSON.parse(String(init?.body)));
+    return new Response('{}', { status: 202 });
+  };
+  try {
+    const antesVorp = enviados.length;
+    await msg('5511988887777@c.us', 'crie um carrossel para VORP');
+    await msg('123456@g.us', 'crie um carrossel para VORP');
+    await msg('222@lid', 'crie um carrossel para VORP');
+    assert.equal(pedidosVorp.length, 0);
+    assert.equal(enviados.length, antesVorp);
+    await msg('111@lid', 'crie um carrocel sobre gestão comercial para VORP');
+    assert.deepEqual(pedidosVorp[0], { marca: 'vorp', acao: 'criar', formato: 'carrossel', tema: 'gestão comercial' });
+    assert.match(enviados.at(-1).text, /Pedido VORP aceito/);
+    const gemAntes = pedidosGemini.length;
+    await msg('558599990000@c.us', 'gere um post');
+    assert.equal(pedidosVorp[1].formato, 'imagem');
+    await msg('558599990000@c.us', 'não crie outro Reels');
+    await msg('558599990000@c.us', 'aprova tudo');
+    assert.equal(pedidosVorp.length, 2);
+    assert.equal(pedidosGemini.length, gemAntes, 'comandos VORP nunca entram na fila Deliveryzim');
+    await msg('558599990000@c.us', 'Deliveryzim');
+    assert.equal(banco.getConfig('wa_marca_ativa'), 'deliveryzim');
+    assert.match(enviados.at(-1).text, /Deliveryzim selecionado/);
+  } finally {
+    globalThis.fetch = fetchReal;
+    if (urlVorpAnterior === undefined) delete process.env.VORP_N8N_WEBHOOK_URL; else process.env.VORP_N8N_WEBHOOK_URL = urlVorpAnterior;
+    if (tokenVorpAnterior === undefined) delete process.env.VORP_N8N_WEBHOOK_TOKEN; else process.env.VORP_N8N_WEBHOOK_TOKEN = tokenVorpAnterior;
+    banco.setConfig('wa_marca_ativa', marcaAnterior ?? null);
+  }
   srv.close(); waha.close(); gem.close();
 });
 
