@@ -14,7 +14,7 @@ import { importarDoDrive, type Drive } from './drive.ts';
 import { deInputLocal, formatarDataLocal } from './util.ts';
 import type { GatilhoHermes } from './hermes.ts';
 
-const VERSAO = '0.6.3';
+const VERSAO = '0.7.0';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 type Ferramenta = {
@@ -35,6 +35,8 @@ export class ServidorMcp {
   motor: MotorArte | null;
   hermes: GatilhoHermes | null = null;
   ferramentas: Ferramenta[];
+  // Conta secundária: troca o @ da principal nas descrições e instruções.
+  rotular: (texto: string) => string = (t) => t;
 
   constructor(servico: Servico, midias: Midias, banco: Banco, fuso: string, drive: Drive | null = null, avisos: Avisos | null = null, imagens: ImagensGemini | null = null, motor: MotorArte | null = null) {
     this.imagens = imagens;
@@ -458,13 +460,13 @@ export class ServidorMcp {
           protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'escotilhaprodutora-social', version: VERSAO },
-          instructions: 'Fila de posts do Instagram @deliveryzim. Fluxo com arte pronta: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. Fluxo dos agentes: criar_pauta (legenda + briefing, sem arte) -> quem faz a arte usa anexar_arte -> o Vitor aprova ou pede ajuste (status ajuste com motivo_ajuste) -> corrigir com editar_post (texto) ou pedir_nova_arte (arte). O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.',
+          instructions: this.rotular('Fila de posts do Instagram @deliveryzim. Fluxo com arte pronta: enviar_midia (ou importar_drive) para cada imagem ou vídeo, depois criar_post com os ids e um horário de horarios_livres. Fluxo dos agentes: criar_pauta (legenda + briefing, sem arte) -> quem faz a arte usa anexar_arte -> o Vitor aprova ou pede ajuste (status ajuste com motivo_ajuste) -> corrigir com editar_post (texto) ou pedir_nova_arte (arte). O tipo é detectado sozinho; stories com formato "story". Para analisar resultados, use resumo_metricas. Os posts ficam aguardando aprovação do Vitor no painel; nenhuma ferramenta publica direto. Horários no fuso America/Fortaleza.'),
         });
       }
       case 'ping':
         return ok({});
       case 'tools/list':
-        return ok({ tools: this.ferramentas.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+        return ok({ tools: this.ferramentas.map(({ name, description, inputSchema }) => ({ name, description: this.rotular(description), inputSchema })) });
       case 'tools/call': {
         const f = this.ferramentas.find((t) => t.name === msg.params?.name);
         if (!f) return erro(-32602, `Ferramenta desconhecida: ${msg.params?.name}`);

@@ -5,6 +5,7 @@ import type { PostCompleto, MidiaVisivel } from '../servico.ts';
 import type { StatusPost } from '../db.ts';
 import type { Resumo, Kpi, DiaConta, PostMetrica } from '../analise.ts';
 import { escapar as e, formatarDataLocal, paraInputLocal, partesNoFuso } from '../util.ts';
+import { contextoContas, type ContaVisivel } from '../contas.ts';
 
 export const ROTULO_STATUS: Record<StatusPost, string> = {
   aguardando_arte: 'Esperando arte',
@@ -41,7 +42,25 @@ function csrfInput(csrf: string): string {
   return `<input type="hidden" name="csrf" value="${e(csrf)}">`;
 }
 
-export type Pagina = 'calendario' | 'fila' | 'novo' | 'metricas' | 'config' | 'post';
+export type Pagina = 'calendario' | 'fila' | 'novo' | 'metricas' | 'config' | 'post' | 'contas';
+
+// Topo do menu: a conta aberta. Clicando, troca de conta ou adiciona outra.
+function seletorContas(): string {
+  const ctx = contextoContas.getStore();
+  const atual = ctx?.atual ?? { slug: 'deliveryzim', usuario: 'deliveryzim', principal: true };
+  const contas = ctx?.contas ?? [atual];
+  const item = (c: ContaVisivel) => c.slug === atual.slug
+    ? `<span class="contas__item contas__item--atual" aria-current="true">${icone('instagram')}<span>@${e(c.usuario)}<small>Conta aberta</small></span>${icone('check')}</span>`
+    : `<a class="contas__item" href="/contas/trocar?para=${encodeURIComponent(c.slug)}">${icone('instagram')}<span>@${e(c.usuario)}<small>Trocar para esta conta</small></span></a>`;
+  return `<details class="contas">
+      <summary class="lateral__marca contas__botao" aria-label="Conta aberta: @${e(atual.usuario)}. Toque para trocar de conta">${icone('instagram', 'ic ic--marca')}<span><strong>Social</strong><small>@${e(atual.usuario)}</small></span>${icone('seta-baixo', 'ic contas__seta')}</summary>
+      <div class="contas__menu">
+        <p class="contas__titulo">Contas do Instagram</p>
+        ${contas.map(item).join('')}
+        <a class="contas__item contas__item--nova" href="/contas">${icone('mais')}<span>Adicionar conta<small>ou trocar o token de uma conta</small></span></a>
+      </div>
+    </details>`;
+}
 
 export function layout(op: { titulo: string; conteudo: string; csrf?: string; logado?: boolean; ativo?: Pagina; aviso?: string | null; erro?: string | null; scripts?: string[]; pendentes?: number }): string {
   const item = (href: string, nome: Pagina, ic: string, texto: string, extra = '') =>
@@ -49,7 +68,7 @@ export function layout(op: { titulo: string; conteudo: string; csrf?: string; lo
   const contador = op.pendentes ? `<span class="menu__contador" aria-label="${op.pendentes} aguardando aprovação">${op.pendentes}</span>` : '';
   const menu = op.logado ? `
   <aside class="lateral">
-    <a class="lateral__marca" href="/">${icone('instagram', 'ic ic--marca')}<span><strong>Social</strong><small>@deliveryzim</small></span></a>
+    ${seletorContas()}
     <nav class="menu" aria-label="Principal">
       ${item('/calendario', 'calendario', 'calendario', 'Calendário')}
       ${item('/fila', 'fila', 'fila', 'Fila', contador)}
@@ -691,5 +710,47 @@ export function paginaConfiguracoes(op: {
       </section>
     </div>
     ${dialogoDrive()}`,
+  });
+}
+
+export function paginaContas(op: {
+  csrf: string; aviso?: string | null; erro?: string | null;
+  contas: (ContaVisivel & { ig_user_id: string; criado_em: string | null })[];
+}): string {
+  const linha = (c: (typeof op.contas)[number]) => `
+      <li class="conta-linha">
+        <div class="conta-linha__nome">${icone('instagram')}<div><strong>@${e(c.usuario)}</strong><p class="discreto">${c.principal ? 'Conta principal (token no .env do servidor)' : `ID ${e(c.ig_user_id)}`}</p></div></div>
+        ${c.principal ? '' : `
+        <details class="conta-linha__token">
+          <summary class="botao">${icone('atualizar')}Trocar token</summary>
+          <form method="post" action="/contas/token" class="form-pilha">
+            ${csrfInput(op.csrf)}<input type="hidden" name="slug" value="${e(c.slug)}">
+            <label>Token novo da Meta<input type="password" name="ig_token" required autocomplete="off" spellcheck="false"></label>
+            <button class="botao botao--principal">${icone('check')}Salvar token</button>
+          </form>
+        </details>`}
+        <a class="botao" href="/contas/trocar?para=${encodeURIComponent(c.slug)}">Abrir</a>
+      </li>`;
+  return layout({
+    titulo: 'Contas', logado: true, ativo: 'contas', csrf: op.csrf, aviso: op.aviso, erro: op.erro,
+    conteudo: `
+    <header class="topo-pagina"><div><h1>Contas do Instagram</h1><p class="topo-pagina__sub">Cada conta tem a própria fila, calendário, horários e métricas. O WhatsApp de avisos é o mesmo para todas.</p></div></header>
+    <div class="config-grade">
+      <section class="painel-bloco">
+        <h2>${icone('instagram')} Contas no painel</h2>
+        <ul class="lista-contas">${op.contas.map(linha).join('')}</ul>
+      </section>
+      <section class="painel-bloco">
+        <h2>${icone('mais')} Adicionar conta</h2>
+        <p>A conta precisa estar no app da Meta (como testador ou dona do app). Cole o ID da conta do Instagram e o token. O painel confere o token antes de salvar e guarda ele cifrado.</p>
+        <form method="post" action="/contas/nova" class="form-pilha">
+          ${csrfInput(op.csrf)}
+          <label>ID da conta do Instagram<input name="ig_user_id" required inputmode="numeric" pattern="[0-9]{5,30}" autocomplete="off" placeholder="Ex.: 17841400000000000"></label>
+          <label>Token da Meta<input type="password" name="ig_token" required autocomplete="off" spellcheck="false"></label>
+          <button class="botao botao--principal">${icone('mais')}Adicionar conta</button>
+        </form>
+        <p class="discreto">As ferramentas da IA (MCP) usam a conta pelo endereço: <code>/mcp?conta=nome-da-conta</code>. Sem isso, usam a conta principal.</p>
+      </section>
+    </div>`,
   });
 }

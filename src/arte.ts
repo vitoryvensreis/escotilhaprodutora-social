@@ -81,6 +81,8 @@ async function carregarSharp(): Promise<Sharp | null> {
 export class MotorArte {
   banco: Banco;
   pastaFontes: string;
+  // @ que aparece no selo das artes (muda nas contas secundárias).
+  usuario = 'deliveryzim';
 
   constructor(banco: Banco, pastaPublica: string) {
     this.banco = banco;
@@ -167,7 +169,7 @@ export class MotorArte {
     const fundos = p.slides.map((s, i) => s.fundo ?? fundoPadrao(i, total));
     const problemas: Problema[] = [];
     const avisos: string[] = [];
-    if (!this.logo('clara') && !this.logo('escura')) avisos.push('Logo das artes ainda não enviada (Configurações > Logo das artes): os slides saíram só com o @deliveryzim.');
+    if (!this.logo('clara') && !this.logo('escura')) avisos.push(`Logo das artes ainda não enviada (Configurações > Logo das artes): os slides saíram só com o @${this.usuario}.`);
     const prontos: SlidePronto[] = [];
 
     for (let i = 0; i < total; i++) {
@@ -187,7 +189,7 @@ export class MotorArte {
         const lg = await sharp(logo).resize({ height: 56, width: 360, fit: 'inside' }).png().toBuffer({ resolveWithObject: true });
         camadas.push({ input: lg.data, top: topoY, left: MARGEM });
       }
-      const selo = await this.selo('@deliveryzim', pal);
+      const selo = await this.selo(`@${this.usuario}`, pal);
       camadas.push({ input: selo.png, top: topoY + 4, left: L - MARGEM - selo.largura });
 
       // Rodapé: "2 / 5" e "ARRASTA" nos slides do meio.

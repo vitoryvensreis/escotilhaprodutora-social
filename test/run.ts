@@ -12,7 +12,9 @@ import { Publicador } from '../src/publicador.ts';
 import { Rotinas } from '../src/rotinas.ts';
 import { Servico } from '../src/servico.ts';
 import { ServidorMcp } from '../src/mcp.ts';
-import { criarServidor } from '../src/web/servidor.ts';
+import { criarServidor, criarTratador } from '../src/web/servidor.ts';
+import { criarServidorContas, type ContaAtiva } from '../src/web/multicontas.ts';
+import { RegistroContas, rotularTexto } from '../src/contas.ts';
 import { Drive, importarDoDrive, arquivarPublicados, enviarPendentesAoDrive, liberarLocais, guardarEnviado } from '../src/drive.ts';
 import { existsSync } from 'node:fs';
 import { deInputLocal, paraInputLocal, gerarHashSenha, conferirSenha } from '../src/util.ts';
@@ -1046,6 +1048,89 @@ await caso('gatilho do Hermes: ajuste pedido vira um só webhook assinado (HMAC 
   } finally {
     servico.aoPedirAjuste = anterior;
     hermesSrv.close();
+  }
+});
+
+await caso('várias contas: seletor, adicionar conta, mídias e MCP separados por conta', async () => {
+  const dirP = mkdtempSync(join(tmpdir(), 'social-contas-'));
+  const cfgP: Config = { ...config, dataDir: dirP, igUserId: '111111111' };
+  const bP = new Banco(dirP);
+  const registro = new RegistroContas(bP, cfgP.segredoSessao);
+  const montar = (slug: string, usuario: string, igId: string, token: string, principal: boolean, pasta: string, baseMidia: string): ContaAtiva => {
+    const b = principal ? bP : new Banco(pasta);
+    const m = new Midias(pasta, b, baseMidia);
+    const g = new Graph(cfgP.graphUrl, token);
+    const sv = new Servico(b, m, cfgP.fuso, cfgP.horariosPadrao);
+    const mc = new ServidorMcp(sv, m, b, cfgP.fuso, null);
+    mc.rotular = (t) => rotularTexto(t, 'escotilha', usuario);
+    const dr = new Drive(b, { clientId: null, clientSecret: null, baseUrl: cfgP.baseUrl, segredo: cfgP.segredoSessao });
+    const r = new Rotinas(b, g, igId, pasta, cfgP.fuso);
+    return { slug, usuario, principal, ig_user_id: igId, criado_em: null, graph: g, tratar: criarTratador({ config: cfgP, banco: b, midias: m, servico: sv, mcp: mc, rotinas: r, drive: dr }), midias: m } as ContaAtiva & { midias: Midias };
+  };
+  const contas: (ContaAtiva & { midias?: Midias })[] = [];
+  let baseM = '';
+  const srv = criarServidorContas({
+    config: cfgP, principal: 'escotilha', registro, contas: () => contas,
+    ligar: (slug) => { const c = registro.conta(slug)!; contas.push(montar(slug, c.usuario, c.ig_user_id, registro.token(slug)!, false, join(dirP, 'contas', slug), `${baseM}/c/${slug}`)); },
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  baseM = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  cfgP.baseUrl = baseM;
+  contas.push(montar('escotilha', 'escotilha', '111111111', TOKEN, true, dirP, baseM));
+  try {
+    const login = await fetch(`${baseM}/login`, { method: 'POST', body: new URLSearchParams({ senha }), redirect: 'manual' });
+    const sessao = String(login.headers.get('set-cookie') ?? '').split(';')[0];
+    assert.match(sessao, /^sessao=/);
+    const cal = await (await fetch(`${baseM}/calendario`, { headers: { cookie: sessao } })).text();
+    assert.match(cal, /class="contas"/);
+    assert.match(cal, /@escotilha/);
+    assert.match(cal, /href="\/contas"/);
+    assert.equal((await fetch(`${baseM}/contas`, { redirect: 'manual' })).headers.get('location'), '/login', 'contas pede login');
+    const pag = await (await fetch(`${baseM}/contas`, { headers: { cookie: sessao } })).text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(pag)![1];
+    // Token errado: a Meta recusa e nada é salvo.
+    const ruim = await fetch(`${baseM}/contas/nova`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, ig_user_id: IG, ig_token: 'errado' }), redirect: 'manual' });
+    assert.match(decodeURIComponent(ruim.headers.get('location') ?? ''), /erro=A Meta recusou/);
+    assert.equal(registro.listar().length, 0);
+    // Sem CSRF: recusa.
+    assert.equal((await fetch(`${baseM}/contas/nova`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ ig_user_id: IG, ig_token: TOKEN }), redirect: 'manual' })).status, 403);
+    const nova = await fetch(`${baseM}/contas/nova`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, ig_user_id: IG, ig_token: TOKEN }), redirect: 'manual' });
+    assert.match(decodeURIComponent(nova.headers.get('location') ?? ''), /aviso=Conta @deliveryzim adicionada/);
+    const ckConta = String(nova.headers.get('set-cookie') ?? '').split(';')[0];
+    assert.equal(ckConta, 'conta=deliveryzim');
+    assert.equal(registro.listar().length, 1);
+    assert.equal(registro.token('deliveryzim'), TOKEN);
+    assert.ok(!String((bP.db.prepare('SELECT ig_token FROM contas').get() as any).ig_token).includes(TOKEN), 'token guardado cifrado');
+    // Repetida: recusa.
+    const dup = await fetch(`${baseM}/contas/nova`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, ig_user_id: IG, ig_token: TOKEN }), redirect: 'manual' });
+    assert.match(decodeURIComponent(dup.headers.get('location') ?? ''), /já está no painel/);
+    // Com a conta nova aberta, o seletor mostra as duas e a aberta é a nova.
+    const cal2 = await (await fetch(`${baseM}/calendario`, { headers: { cookie: `${sessao}; ${ckConta}` } })).text();
+    assert.match(cal2, /<small>@deliveryzim<\/small>/);
+    assert.match(cal2, /contas\/trocar\?para=escotilha/);
+    // Trocar de volta.
+    const troca = await fetch(`${baseM}/contas/trocar?para=escotilha`, { headers: { cookie: sessao }, redirect: 'manual' });
+    assert.equal(String(troca.headers.get('set-cookie')).split(';')[0], 'conta=escotilha');
+    // Mídias: cada conta na sua pasta e no seu endereço.
+    const nova2 = contas.find((c) => c.slug === 'deliveryzim')!;
+    const m = await nova2.midias!.salvar(await png(1080, 1350));
+    assert.match(nova2.midias!.urlPublica(m.arquivo), /\/c\/deliveryzim\/midia\//);
+    assert.equal((await fetch(nova2.midias!.urlPublica(m.arquivo))).status, 200);
+    assert.equal((await fetch(`${baseM}/midia/${m.arquivo}`)).status, 404, 'a principal não enxerga a mídia da outra conta');
+    assert.equal((await fetch(`${baseM}/c/naoexiste/midia/${m.arquivo}`)).status, 404);
+    // MCP por conta.
+    const mcpReq = (q: string) => fetch(`${baseM}/mcp${q}`, { method: 'POST', headers: { authorization: 'Bearer mcp-teste', 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) });
+    assert.match((await (await mcpReq('?conta=deliveryzim')).json() as any).result.instructions, /@deliveryzim/);
+    assert.match((await (await mcpReq('')).json() as any).result.instructions, /@deliveryzim|Fila de posts/);
+    assert.equal((await mcpReq('?conta=naoexiste')).status, 404);
+    // Trocar token: confere na Meta antes.
+    const tk = await fetch(`${baseM}/contas/token`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, slug: 'deliveryzim', ig_token: 'errado' }), redirect: 'manual' });
+    assert.match(decodeURIComponent(tk.headers.get('location') ?? ''), /erro=A Meta recusou/);
+    assert.equal(registro.token('deliveryzim'), TOKEN);
+  } finally {
+    srv.close();
+    bP.db.close();
+    rmSync(dirP, { recursive: true, force: true });
   }
 });
 

@@ -127,6 +127,16 @@ Atenção: com o timer ligado, tudo o que entra na `main` vai para o ar em até 
 
 O link `BASE_URL/midia/...` precisa abrir de fora (a Meta baixa as imagens por ele). Se o Cloudflare tiver alguma regra de bloqueio de bots, libere o caminho `/midia/`.
 
+## Várias contas do Instagram (um painel só)
+
+- A conta principal continua vindo do `.env` (`IG_USER_ID`, `IG_TOKEN`; o @ dela em `CONTA_PRINCIPAL`, padrão `deliveryzim`) e usa a pasta `data/` de sempre.
+- Outras contas entram pelo painel: clique no @ no topo do menu > **Adicionar conta**, cole o ID da conta do Instagram e o token. O painel confere o token na Meta e guarda cifrado no banco principal (tabela `contas`).
+- Cada conta secundária tem pasta própria (`data/contas/<conta>/`): banco, mídias, fila, calendário, horários, métricas, Drive e backups separados. Publicador, rotinas e modo automático rodam para todas.
+- O seletor no topo do menu troca a conta aberta (cookie `conta`). Mídias públicas das contas secundárias ficam em `/c/<conta>/midia/...`.
+- MCP por conta: `/mcp?conta=<conta>` (sem o parâmetro, conta principal). Mesma chave `MCP_TOKEN`.
+- Avisos no WhatsApp: mesmo número e mesmo limite diário; a mensagem diz de qual conta é. Conversa pelo WhatsApp e Hermes continuam só na conta principal.
+- A conta precisa ter papel no app da Meta (dona ou testador do Instagram) enquanto o app não passar pela revisão.
+
 ## Conectar o Claude
 
 Nas configurações do Claude, adicione um conector personalizado com o endereço:

@@ -78,6 +78,33 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
 .menu__contador { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--limao); color: var(--carvao); font-size: .75rem; font-weight: 800; text-align: center; line-height: 20px; }
 .lateral__sair { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 10px; }
 
+/* ---------- seletor de contas (topo do menu) ---------- */
+.contas { position: relative; margin-bottom: 18px; }
+.contas__botao { list-style: none; cursor: pointer; margin-bottom: 0; }
+.contas__botao::-webkit-details-marker { display: none; }
+.contas__botao > span { flex: 1; min-width: 0; }
+.contas__botao small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.contas__seta { transition: transform .15s; }
+.contas[open] .contas__seta { transform: rotate(180deg); }
+.contas__botao:focus-visible { outline: 3px solid var(--limao); outline-offset: 2px; }
+.contas__menu { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 40; background: var(--superficie); color: var(--carvao); border: 2px solid #000; border-radius: var(--raio-p); box-shadow: 3px 4px 0 #000; padding: 8px; display: grid; gap: 4px; }
+.contas__titulo { margin: 4px 8px 6px; font-size: .75rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--discreto); }
+.contas__item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; color: var(--carvao); text-decoration: none; font-weight: 700; font-size: .95rem; }
+.contas__item > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.contas__item small { display: block; font-weight: 500; font-size: .75rem; color: var(--discreto); }
+a.contas__item:hover, a.contas__item:focus-visible { background: var(--laranja-claro); outline: none; }
+.contas__item--atual { background: var(--creme); }
+.contas__item--nova { border-top: 1px solid var(--linha); border-radius: 0 0 10px 10px; margin-top: 4px; padding-top: 12px; }
+.lista-contas { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.conta-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-radius: var(--raio-p); background: #fff; border: 1.5px solid var(--linha); }
+.conta-linha__nome { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 200px; }
+.conta-linha__token { flex-basis: 100%; order: 3; }
+.conta-linha__token summary { list-style: none; width: fit-content; }
+.conta-linha__token summary::-webkit-details-marker { display: none; }
+.conta-linha__token[open] summary { margin-bottom: 10px; }
+.form-pilha { display: grid; gap: 12px; justify-items: start; }
+.form-pilha label { width: 100%; }
+
 .conteudo { max-width: 1320px; margin: 0 auto; padding: 30px 30px 80px; }
 .sem-menu { background: var(--laranja) repeating-linear-gradient(115deg, transparent 0 46px, rgba(255,255,255,.07) 46px 49px); min-height: 100vh; }
 .sem-menu .conteudo { max-width: 460px; }
@@ -86,11 +113,15 @@ code { font-size: .85em; background: #f3e7d2; padding: 1px 6px; border-radius: 6
   .com-menu { padding-left: 0; padding-bottom: 76px; }
   .lateral { inset: auto 0 0 0; width: auto; height: 68px; flex-direction: row; padding: 6px 6px; box-shadow: 0 -2px 12px rgba(0,0,0,.18); }
   .lateral__marca, .lateral__sair { display: none; }
+  .contas { position: fixed; top: 10px; right: 10px; margin: 0; z-index: 30; }
+  .contas .contas__botao { display: flex; padding: 6px 12px; gap: 8px; border-width: 2px; box-shadow: 2px 3px 0 #000; }
+  .contas .contas__botao strong { display: none; }
+  .contas__menu { left: auto; right: 0; top: calc(100% + 6px); width: min(280px, calc(100vw - 20px)); }
   .menu { flex-direction: row; justify-content: space-around; gap: 2px; }
   .menu__item { flex-direction: column; gap: 2px; padding: 6px 4px; font-size: 11px; text-align: center; align-items: center; border-radius: 14px; border-width: 0; }
   .menu__item--ativo { background: var(--laranja); color: #fff; }
   .menu__contador { position: absolute; top: 0; right: 10%; margin: 0; line-height: 16px; min-width: 16px; padding: 0 4px; font-size: 10px; }
-  .conteudo { padding: 20px 14px 40px; }
+  .conteudo { padding: 64px 14px 40px; }
 }
 
 /* ---------- topo de página ---------- */

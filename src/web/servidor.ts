@@ -31,12 +31,12 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julh
 
 type Deps = { config: Config; banco: Banco; midias: Midias; servico: Servico; mcp: ServidorMcp; rotinas: Rotinas; drive: Drive; motor?: MotorArte | null; avisos?: Avisos | null; conversa?: ConversaWhatsapp | null };
 
-class ErroHttp extends Error {
+export class ErroHttp extends Error {
   status: number;
   constructor(status: number, msg: string) { super(msg); this.status = status; }
 }
 
-function lerCorpo(req: IncomingMessage, limite: number): Promise<Buffer> {
+export function lerCorpo(req: IncomingMessage, limite: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const partes: Buffer[] = [];
     let total = 0;
@@ -50,7 +50,7 @@ function lerCorpo(req: IncomingMessage, limite: number): Promise<Buffer> {
   });
 }
 
-function cookies(req: IncomingMessage): Record<string, string> {
+export function cookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
   for (const par of (req.headers.cookie ?? '').split(';')) {
     const i = par.indexOf('=');
@@ -59,7 +59,7 @@ function cookies(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
-function html(res: ServerResponse, status: number, corpo: string): void {
+export function html(res: ServerResponse, status: number, corpo: string): void {
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -71,12 +71,12 @@ function html(res: ServerResponse, status: number, corpo: string): void {
   res.end(corpo);
 }
 
-function json(res: ServerResponse, status: number, dados: unknown, extra: Record<string, string> = {}): void {
+export function json(res: ServerResponse, status: number, dados: unknown, extra: Record<string, string> = {}): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra });
   res.end(JSON.stringify(dados));
 }
 
-function redirecionar(res: ServerResponse, para: string, extra: Record<string, string | string[]> = {}): void {
+export function redirecionar(res: ServerResponse, para: string, extra: Record<string, string | string[]> = {}): void {
   res.writeHead(303, { Location: para, ...extra });
   res.end();
 }
@@ -88,7 +88,7 @@ function irPara(res: ServerResponse, para: string, extra: Record<string, string 
   res.end(`<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${alvo}"><title>Voltando…</title><a href="${alvo}">Continuar</a>`);
 }
 
-function comMensagem(caminho: string, tipo: 'aviso' | 'erro', texto: string): string {
+export function comMensagem(caminho: string, tipo: 'aviso' | 'erro', texto: string): string {
   return `${caminho}${caminho.includes('?') ? '&' : '?'}${tipo}=${encodeURIComponent(texto)}`;
 }
 
@@ -116,7 +116,15 @@ function dataUtc(s: string): Date { return new Date(`${s}T12:00:00Z`); }
 function fmtData(d: Date): string { return d.toISOString().slice(0, 10); }
 function somarDias(s: string, n: number): string { const d = dataUtc(s); d.setUTCDate(d.getUTCDate() + n); return fmtData(d); }
 
+export type Tratador = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
 export function criarServidor(d: Deps): Server {
+  const t = criarTratador(d);
+  return createServer((req, res) => { void t(req, res); });
+}
+
+// Tudo o que o painel faz para UMA conta (o servidor de várias contas escolhe qual tratador chamar).
+export function criarTratador(d: Deps): Tratador {
   const { config, banco, servico, mcp, midias, rotinas, drive } = d;
   const tentativasLogin = new Map<string, { n: number; ate: number }>();
   // Mensagens do dono pelo WhatsApp: o WAHA chama este endereço (o segredo no caminho funciona como senha).
@@ -740,16 +748,14 @@ export function criarServidor(d: Deps): Server {
     res.end('Página não encontrada');
   }
 
-  return createServer((req, res) => {
-    tratar(req, res).catch((e) => {
-      const status = e instanceof ErroHttp ? e.status : 500;
-      if (status === 500) console.error(e);
-      if (!res.headersSent) {
-        res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(status === 500 ? 'Erro interno' : e.message);
-      } else {
-        res.end();
-      }
-    });
+  return (req, res) => tratar(req, res).catch((e) => {
+    const status = e instanceof ErroHttp ? e.status : 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) {
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(status === 500 ? 'Erro interno' : e.message);
+    } else {
+      res.end();
+    }
   });
 }

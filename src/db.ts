@@ -191,6 +191,14 @@ const MIGRACOES: string[] = [
     criado_em TEXT NOT NULL
   );
   CREATE INDEX artes_post ON artes(post_id);`,
+  // v0.7: várias contas do Instagram no mesmo painel (só o banco da conta principal usa esta tabela).
+  `CREATE TABLE contas (
+    slug TEXT PRIMARY KEY,
+    usuario TEXT NOT NULL,
+    ig_user_id TEXT NOT NULL,
+    ig_token TEXT NOT NULL,
+    criado_em TEXT NOT NULL
+  );`,
 ];
 
 export class Banco {
