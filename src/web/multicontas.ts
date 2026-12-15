@@ -11,7 +11,11 @@ import { assinar, iguaisSeguro } from '../util.ts';
 import { ErroHttp, comMensagem, cookies, html, json, lerCorpo, redirecionar, type Tratador } from './servidor.ts';
 import { paginaContas } from './views.ts';
 
-export type ContaAtiva = ContaVisivel & { ig_user_id: string; criado_em: string | null; tratar: Tratador; graph: Graph };
+export type ContaAtiva = ContaVisivel & {
+  ig_user_id: string; criado_em: string | null; tratar: Tratador; graph: Graph;
+  // Webhook do fluxo de criação no n8n desta conta (a conversa do WhatsApp usa para pedir post novo).
+  fluxo: { ler: () => string | null; salvar: (url: string | null) => void };
+};
 
 export type OpcoesContas = {
   config: Config;
@@ -69,9 +73,30 @@ export function criarServidorContas(op: OpcoesContas): Server {
       contextoContas.run({ atual, contas: visiveis() }, () => {
         html(res, 200, paginaContas({
           csrf, aviso: url.searchParams.get('aviso'), erro: url.searchParams.get('erro'),
-          contas: contas.map(({ slug, usuario, principal: p, ig_user_id, criado_em }) => ({ slug, usuario, principal: p, ig_user_id, criado_em })),
+          contas: contas.map(({ slug, usuario, principal: p, ig_user_id, criado_em, fluxo }) => ({ slug, usuario, principal: p, ig_user_id, criado_em, fluxo: fluxo.ler() })),
         }));
       });
+      return;
+    }
+
+    if (caminho === '/contas/fluxo' && metodo === 'POST') {
+      const origem = req.headers.origin;
+      if (origem && origem !== config.baseUrl && origem !== `http://localhost:${config.porta}`) throw new ErroHttp(403, 'Origem não permitida.');
+      const f = new URLSearchParams((await lerCorpo(req, 20_000)).toString('utf8'));
+      if (!iguaisSeguro(f.get('csrf') ?? '', csrf)) throw new ErroHttp(403, 'Sessão expirada. Recarregue a página.');
+      const conta = buscar(f.get('slug'));
+      if (!conta) { redirecionar(res, comMensagem('/contas', 'erro', 'Conta não encontrada.')); return; }
+      const url = (f.get('fluxo_url') ?? '').trim();
+      if (f.get('remover') === '1' || !url) {
+        conta.fluxo.salvar(null);
+        redirecionar(res, comMensagem('/contas', 'aviso', `A conta @${conta.usuario} não cria mais posts pelo WhatsApp.`));
+        return;
+      }
+      let ok = false;
+      try { const u = new URL(url); ok = (u.protocol === 'https:' || u.protocol === 'http:') && u.pathname.length > 1; } catch { ok = false; }
+      if (!ok || url.length > 500) { redirecionar(res, comMensagem('/contas', 'erro', 'Cole o endereço do webhook do n8n (começa com https://).')); return; }
+      conta.fluxo.salvar(url);
+      redirecionar(res, comMensagem('/contas', 'aviso', `Fluxo de criação da @${conta.usuario} ligado. Agora dá para pedir post novo dessa conta pelo WhatsApp.`));
       return;
     }
 

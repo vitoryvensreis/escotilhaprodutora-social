@@ -715,7 +715,7 @@ export function paginaConfiguracoes(op: {
 
 export function paginaContas(op: {
   csrf: string; aviso?: string | null; erro?: string | null;
-  contas: (ContaVisivel & { ig_user_id: string; criado_em: string | null })[];
+  contas: (ContaVisivel & { ig_user_id: string; criado_em: string | null; fluxo: string | null })[];
 }): string {
   const linha = (c: (typeof op.contas)[number]) => `
       <li class="conta-linha">
@@ -730,11 +730,23 @@ export function paginaContas(op: {
           </form>
         </details>`}
         <a class="botao" href="/contas/trocar?para=${encodeURIComponent(c.slug)}">Abrir</a>
+        <div class="conta-linha__fluxo">
+          <p class="estado ${c.fluxo ? 'estado--ok' : ''}">${icone(c.fluxo ? 'check' : 'relogio')}<span>${c.fluxo ? 'Cria posts pelo WhatsApp (fluxo do n8n ligado)' : 'Sem fluxo de criação: pelo WhatsApp dá para ver, aprovar e pedir ajuste, mas não pedir post novo'}</span></p>
+          <details class="conta-linha__token">
+            <summary class="botao">${icone('robo')}${c.fluxo ? 'Trocar fluxo do n8n' : 'Ligar fluxo do n8n'}</summary>
+            <form method="post" action="/contas/fluxo" class="form-pilha">
+              ${csrfInput(op.csrf)}<input type="hidden" name="slug" value="${e(c.slug)}">
+              <label>Endereço do webhook do fluxo (Production URL do nó de entrada no n8n)<input type="url" name="fluxo_url" required autocomplete="off" spellcheck="false" placeholder="https://n8n.../webhook/..."></label>
+              <button class="botao botao--principal">${icone('check')}Salvar fluxo</button>
+            </form>
+            ${c.fluxo ? `<form method="post" action="/contas/fluxo">${csrfInput(op.csrf)}<input type="hidden" name="slug" value="${e(c.slug)}"><input type="hidden" name="remover" value="1"><button class="botao botao--perigo">Desligar fluxo</button></form>` : ''}
+          </details>
+        </div>
       </li>`;
   return layout({
     titulo: 'Contas', logado: true, ativo: 'contas', csrf: op.csrf, aviso: op.aviso, erro: op.erro,
     conteudo: `
-    <header class="topo-pagina"><div><h1>Contas do Instagram</h1><p class="topo-pagina__sub">Cada conta tem a própria fila, calendário, horários e métricas. O WhatsApp de avisos é o mesmo para todas.</p></div></header>
+    <header class="topo-pagina"><div><h1>Contas do Instagram</h1><p class="topo-pagina__sub">Cada conta tem a própria fila, calendário, horários e métricas. O WhatsApp é o mesmo para todas: a conversa responde sobre qualquer conta, e só cria post novo nas que têm fluxo no n8n.</p></div></header>
     <div class="config-grade">
       <section class="painel-bloco">
         <h2>${icone('instagram')} Contas no painel</h2>

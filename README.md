@@ -134,7 +134,8 @@ O link `BASE_URL/midia/...` precisa abrir de fora (a Meta baixa as imagens por e
 - Cada conta secundária tem pasta própria (`data/contas/<conta>/`): banco, mídias, fila, calendário, horários, métricas, Drive e backups separados. Publicador, rotinas e modo automático rodam para todas.
 - O seletor no topo do menu troca a conta aberta (cookie `conta`). Mídias públicas das contas secundárias ficam em `/c/<conta>/midia/...`.
 - MCP por conta: `/mcp?conta=<conta>` (sem o parâmetro, conta principal). Mesma chave `MCP_TOKEN`.
-- Avisos no WhatsApp: mesmo número e mesmo limite diário; a mensagem diz de qual conta é. Conversa pelo WhatsApp e Hermes continuam só na conta principal.
+- Avisos no WhatsApp: mesmo número e mesmo limite diário; a mensagem diz de qual conta é.
+- Conversa pelo WhatsApp: entra pela conta principal e responde sobre todas as contas (fila, aprovar, ajuste, ver, métricas). Post novo só nas contas com **fluxo do n8n** ligado (Contas > Ligar fluxo do n8n, com a Production URL do webhook de entrada do fluxo). O painel manda `{ marca, conta, acao: 'criar', formato, tema, origem: 'whatsapp' }`; o segredo fica no caminho do webhook. O Hermes continua só na conta principal.
 - A conta precisa ter papel no app da Meta (dona ou testador do Instagram) enquanto o app não passar pela revisão.
 
 ## Conectar o Claude

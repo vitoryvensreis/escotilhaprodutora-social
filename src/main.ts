@@ -29,7 +29,7 @@ const usuarioPrincipal = (process.env.CONTA_PRINCIPAL || 'deliveryzim').replace(
 const slugPrincipal = slugDe(usuarioPrincipal) || 'principal';
 const registrar = (onde: string) => (e: unknown) => console.error(`[${onde}]`, e);
 
-type Rodando = ContaAtiva & { parar: () => void; banco: Banco };
+type Rodando = ContaAtiva & { parar: () => void; banco: Banco; servico: Servico; comandos: ComandosWhatsapp; hermesLigado: boolean };
 
 const bancoPrincipal = new Banco(config.dataDir);
 const avisosPrincipal = new Avisos(bancoPrincipal, { url: config.wahaUrl, apiKey: config.wahaApiKey, sessao: config.wahaSessao, para: config.avisoWhatsapp });
@@ -59,17 +59,26 @@ function montarConta(dados: { slug: string; usuario: string; igUserId: string; i
   const mcp = new ServidorMcp(servico, midias, banco, config.fuso, drive, avisos, imagens, motor);
   mcp.rotular = rotulo;
 
-  // Hermes e a conversa pelo WhatsApp ficam só na conta principal.
+  // O Hermes fica só na conta principal. A conversa pelo WhatsApp entra pela principal e enxerga todas as contas.
+  const comandos = new ComandosWhatsapp(banco, servico, avisos, config.fuso, config.baseUrl);
   let conversa: ConversaWhatsapp | null = null;
+  let hermesLigado = false;
   if (principal) {
     const hermes = new GatilhoHermes(banco, { url: config.hermesWebhookUrl, segredo: config.hermesWebhookSegredo });
     servico.aoPedirAjuste = (p, quem) => hermes.ajustePedido(p, quem);
     mcp.hermes = hermes;
-    const comandos = new ComandosWhatsapp(banco, servico, avisos, config.fuso, config.baseUrl);
+    hermesLigado = hermes.configurado;
     conversa = new ConversaWhatsapp(banco, servico, comandos, config.fuso, { apiKey: config.geminiApiKey, modelo: config.geminiModeloTexto });
-    conversa.hermesLigado = hermes.configurado;
-    comandos.hermesLigado = hermes.configurado;
+    conversa.hermesLigado = hermesLigado;
+    conversa.slugPrincipal = slug;
+    conversa.usuarioPrincipal = usuario;
+    conversa.contas = () => contas.map((c) => ({ slug: c.slug, usuario: c.usuario, principal: c.principal, banco: c.banco, servico: c.servico, comandos: c.comandos, hermesLigado: c.hermesLigado, fluxo: c.fluxo.ler }));
+    comandos.hermesLigado = hermesLigado;
   }
+  const fluxo = {
+    ler: () => banco.getConfig('fluxo_n8n_url'),
+    salvar: (url: string | null) => { banco.setConfig('fluxo_n8n_url', url); banco.log('painel', url ? 'fluxo_n8n_ligado' : 'fluxo_n8n_desligado', null); },
+  };
   const tratar = criarTratador({ config: cfg, banco, midias, servico, mcp, rotinas, drive, motor, avisos, conversa });
 
   // Arquivos novos vão direto para o Drive (se a conta tiver Drive conectado). Se falhar, tenta de novo a cada 10 min.
@@ -113,7 +122,7 @@ function montarConta(dados: { slug: string; usuario: string; igUserId: string; i
   })();
 
   return {
-    slug, usuario, principal, ig_user_id: dados.igUserId, criado_em: dados.criadoEm, tratar, graph, banco,
+    slug, usuario, principal, ig_user_id: dados.igUserId, criado_em: dados.criadoEm, tratar, graph, banco, servico, comandos, hermesLigado, fluxo,
     parar: () => {
       for (const t of [tDrive, tPublicador, tRotinas, tAutonomo]) clearInterval(t);
       if (!principal) banco.db.close();

@@ -99,6 +99,8 @@ a.contas__item:hover, a.contas__item:focus-visible { background: var(--laranja-c
 .conta-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-radius: var(--raio-p); background: #fff; border: 1.5px solid var(--linha); }
 .conta-linha__nome { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 200px; }
 .conta-linha__token { flex-basis: 100%; order: 3; }
+.conta-linha__fluxo { flex-basis: 100%; order: 4; display: grid; gap: 8px; border-top: 1px solid var(--linha); padding-top: 10px; }
+.conta-linha__fluxo .conta-linha__token { order: 0; }
 .conta-linha__token summary { list-style: none; width: fit-content; }
 .conta-linha__token summary::-webkit-details-marker { display: none; }
 .conta-linha__token[open] summary { margin-bottom: 10px; }

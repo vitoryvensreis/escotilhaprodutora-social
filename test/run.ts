@@ -1065,9 +1065,10 @@ await caso('várias contas: seletor, adicionar conta, mídias e MCP separados po
     mc.rotular = (t) => rotularTexto(t, 'escotilha', usuario);
     const dr = new Drive(b, { clientId: null, clientSecret: null, baseUrl: cfgP.baseUrl, segredo: cfgP.segredoSessao });
     const r = new Rotinas(b, g, igId, pasta, cfgP.fuso);
-    return { slug, usuario, principal, ig_user_id: igId, criado_em: null, graph: g, tratar: criarTratador({ config: cfgP, banco: b, midias: m, servico: sv, mcp: mc, rotinas: r, drive: dr }), midias: m } as ContaAtiva & { midias: Midias };
+    const fluxo = { ler: () => b.getConfig('fluxo_n8n_url'), salvar: (u: string | null) => b.setConfig('fluxo_n8n_url', u) };
+    return { slug, usuario, principal, ig_user_id: igId, criado_em: null, graph: g, fluxo, tratar: criarTratador({ config: cfgP, banco: b, midias: m, servico: sv, mcp: mc, rotinas: r, drive: dr }), midias: m, banco: b, servico: sv } as ContaAtiva & { midias: Midias; banco: Banco; servico: Servico };
   };
-  const contas: (ContaAtiva & { midias?: Midias })[] = [];
+  const contas: (ContaAtiva & { midias?: Midias; banco?: Banco; servico?: Servico })[] = [];
   let baseM = '';
   const srv = criarServidorContas({
     config: cfgP, principal: 'escotilha', registro, contas: () => contas,
@@ -1127,10 +1128,79 @@ await caso('várias contas: seletor, adicionar conta, mídias e MCP separados po
     const tk = await fetch(`${baseM}/contas/token`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, slug: 'deliveryzim', ig_token: 'errado' }), redirect: 'manual' });
     assert.match(decodeURIComponent(tk.headers.get('location') ?? ''), /erro=A Meta recusou/);
     assert.equal(registro.token('deliveryzim'), TOKEN);
+    // Fluxo do n8n por conta: liga, recusa endereço inválido e desliga.
+    const fl = (corpo: Record<string, string>) => fetch(`${baseM}/contas/fluxo`, { method: 'POST', headers: { cookie: sessao }, body: new URLSearchParams({ csrf, ...corpo }), redirect: 'manual' });
+    assert.match(decodeURIComponent((await fl({ slug: 'deliveryzim', fluxo_url: 'nada' })).headers.get('location') ?? ''), /erro=/);
+    assert.match(decodeURIComponent((await fl({ slug: 'deliveryzim', fluxo_url: 'https://n8n.exemplo/webhook/abc' })).headers.get('location') ?? ''), /aviso=Fluxo de criação/);
+    assert.equal(nova2.fluxo.ler(), 'https://n8n.exemplo/webhook/abc');
+    assert.equal(contas.find((c) => c.slug === 'escotilha')!.fluxo.ler(), null, 'a outra conta não muda');
+    assert.match(await (await fetch(`${baseM}/contas`, { headers: { cookie: sessao } })).text(), /Cria posts pelo WhatsApp/);
+    await fl({ slug: 'deliveryzim', remover: '1' });
+    assert.equal(nova2.fluxo.ler(), null);
   } finally {
     srv.close();
     bP.db.close();
     rmSync(dirP, { recursive: true, force: true });
+  }
+});
+
+await caso('whatsapp: a conversa responde sobre todas as contas e só cria post na conta com fluxo do n8n', async () => {
+  const { ComandosWhatsapp } = await import('../src/comandos.ts');
+  const { ConversaWhatsapp } = await import('../src/conversa.ts');
+  const { Avisos } = await import('../src/whatsapp.ts');
+  const dirV = mkdtempSync(join(tmpdir(), 'social-conv-'));
+  const bV = new Banco(dirV);
+  const mV = new Midias(dirV, bV, `${config.baseUrl}/c/vorp`);
+  const sV = new Servico(bV, mV, config.fuso, config.horariosPadrao);
+  const av = new Avisos(banco, { url: null, apiKey: null, sessao: 'x', para: null });
+  const cP = new ComandosWhatsapp(banco, servico, av, config.fuso, config.baseUrl);
+  const cV = new ComandosWhatsapp(bV, sV, av, config.fuso, config.baseUrl);
+  const pedidosN8n: any[] = [];
+  const n8n = createServer(async (req, res) => { let c = ''; for await (const x of req) c += x; pedidosN8n.push({ url: req.url, corpo: JSON.parse(c) }); res.writeHead(202); res.end('ok'); });
+  await new Promise<void>((r) => n8n.listen(0, '127.0.0.1', () => r()));
+  let resposta: any = { resposta: 'Ok.', acoes: [] };
+  const vistos: string[] = [];
+  const gem = createServer(async (req, res) => {
+    let c = ''; for await (const x of req) c += x;
+    vistos.push(JSON.parse(c).contents.at(-1).parts[0].text);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(resposta) }] } }] }));
+  });
+  await new Promise<void>((r) => gem.listen(0, '127.0.0.1', () => r()));
+  const conversa = new ConversaWhatsapp(banco, servico, cP, config.fuso, { apiKey: 'g', modelo: 'gemini-teste', url: `http://127.0.0.1:${(gem.address() as any).port}/v1beta` });
+  bV.setConfig('fluxo_n8n_url', `http://127.0.0.1:${(n8n.address() as any).port}/webhook/segredo`);
+  conversa.contas = () => [
+    { slug: 'deliveryzim', usuario: 'deliveryzim', principal: true, banco, servico, comandos: cP, hermesLigado: false, fluxo: () => null },
+    { slug: 'vorp', usuario: 'grupovorp', principal: false, banco: bV, servico: sV, comandos: cV, hermesLigado: false, fluxo: () => bV.getConfig('fluxo_n8n_url') },
+  ];
+  try {
+    const m = await mV.salvar(await png(1080, 1350));
+    const idV = sV.criar({ legenda: 'Post da VORP', midia_ids: [m.id], agendado_para: new Date(Date.now() + 50 * 86400_000).toISOString() } as any, 'mcp').id;
+    // As duas contas vão no contexto, cada uma com a sua fila e se cria post ou não.
+    resposta = { resposta: 'Tem um da VORP.', acoes: [] };
+    await conversa.responder('o que tem na vorp?');
+    assert.match(vistos.at(-1)!, /CONTA @deliveryzim \(conta: deliveryzim\) \[principal\] \| cria posts pelo n8n: não/);
+    assert.match(vistos.at(-1)!, new RegExp(`CONTA @grupovorp \\(conta: vorp\\) \\| cria posts pelo n8n: sim[\\s\\S]*#${idV} \\|[^\\n]*Post da VORP`));
+    // Aprovar na conta certa: o id da VORP não mexe na principal.
+    resposta = { resposta: 'Fechado.', acoes: [{ tipo: 'aprovar', conta: 'vorp', ids: [idV] }] };
+    const r1 = await conversa.responder('aprova o da vorp');
+    assert.equal(bV.post(idV)!.status, 'aprovado');
+    assert.match(r1!, /Aprovado: #\d+[\s\S]*@grupovorp/);
+    // id que não existe na conta pedida é descartado.
+    resposta = { resposta: 'Ok.', acoes: [{ tipo: 'cancelar', conta: 'vorp', ids: [999999] }] };
+    assert.doesNotMatch((await conversa.responder('cancela o 999999 da vorp'))!, /Confirma/);
+    // Criar: só na conta com fluxo.
+    resposta = { resposta: 'Vou pedir.', acoes: [{ tipo: 'criar', conta: 'vorp', formato: 'reels', tema: 'CRM na prática' }] };
+    const r2 = await conversa.responder('faz um reels de CRM pra vorp');
+    assert.match(r2!, /Pedi ao fluxo da @grupovorp: reels sobre "CRM na prática"/);
+    assert.equal(pedidosN8n.length, 1);
+    assert.deepEqual(pedidosN8n[0].corpo, { marca: 'vorp', conta: 'vorp', acao: 'criar', formato: 'reels', tema: 'CRM na prática', origem: 'whatsapp' });
+    resposta = { resposta: 'Vou pedir.', acoes: [{ tipo: 'criar', conta: 'deliveryzim', formato: 'carrossel', tema: 'Delivery no Natal' }] };
+    assert.match((await conversa.responder('faz um carrossel pro deliveryzim'))!, /@deliveryzim ainda não tem fluxo de criação/);
+    assert.equal(pedidosN8n.length, 1, 'sem fluxo não chama ninguém');
+  } finally {
+    n8n.close(); gem.close(); bV.db.close();
+    rmSync(dirV, { recursive: true, force: true });
   }
 });
 
